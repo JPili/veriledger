@@ -1,0 +1,23 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / Next.js / Playwright (M2)
+node_modules/
+web/.next/
+web/out/
+web/playwright-report/
+web/test-results/
+edge/.wrangler/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo

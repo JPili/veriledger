@@ -1,0 +1,46 @@
+[package]
+name = "veriledger"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked i64 double-entry accounting, Peppol/EU ViDA/JP-PINT validation, and pure-HTTP dual OpenTelemetry."
+
+[dependencies]
+async-trait = "0.1"
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
+hex = "0.4"
+prost = "0.14"
+quick-xml = "0.37"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rskafka = { version = "0.6", default-features = false, features = ["transport-tls", "compression-gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "migrate", "macros", "chrono", "json"] }
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs"] }
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router", "server", "transport", "tls-ring", "tls-webpki-roots"] }
+tonic-prost = "0.14"
+tower-http = { version = "0.6", features = ["cors", "fs", "limit", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+webpki-roots = "0.26"
+
+[build-dependencies]
+protoc-bin-vendored = "3.3"
+tonic-prost-build = "0.14"
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["async_tokio"] }
+http-body-util = "0.1"
+proptest = "1.6"
+tower = { version = "0.5", features = ["util"] }
+
+[[bench]]
+name = "ledger_bench"
+harness = false

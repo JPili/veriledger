@@ -1,0 +1,174 @@
+syntax = "proto3";
+
+package veriledger.v1;
+
+service LedgerService {
+  rpc AppendEntry(AppendEntryRequest) returns (AppendEntryResponse);
+  rpc GetEntry(GetEntryRequest) returns (GetEntryResponse);
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+  rpc VerifyChain(VerifyChainRequest) returns (VerifyChainResponse);
+  rpc Replay(ReplayRequest) returns (ReplayResponse);
+  rpc ValidateInvoice(ValidateInvoiceRequest) returns (ValidateInvoiceResponse);
+  rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_DEBIT = 1;
+  DIRECTION_CREDIT = 2;
+}
+
+message EntryLine {
+  string account_code = 1;
+  Direction direction = 2;
+  int64 amount_cents = 3;
+  string currency = 4;
+}
+
+message LedgerEntry {
+  uint64 seq = 1;
+  string idempotency_key = 2;
+  string source_service = 3;
+  string correlation_id = 4;
+  string prev_hash = 5;
+  string entry_hash = 6;
+  string canonical_json = 7;
+  string timestamp_utc = 8;
+  repeated EntryLine lines = 9;
+  string metadata_json = 10;
+  optional int64 kafka_offset = 11;
+}
+
+message AppendEntryRequest {
+  string idempotency_key = 1;
+  string source_service = 2;
+  string correlation_id = 3;
+  repeated EntryLine lines = 4;
+  string metadata_json = 5;
+}
+
+message AppendEntryResponse {
+  LedgerEntry entry = 1;
+  bool idempotent_replay = 2;
+}
+
+message GetEntryRequest {
+  uint64 seq = 1;
+}
+
+message GetEntryResponse {
+  LedgerEntry entry = 1;
+}
+
+message ListEntriesRequest {
+  uint32 limit = 1;
+  optional uint64 before_seq = 2;
+}
+
+message ListEntriesResponse {
+  repeated LedgerEntry entries = 1;
+  uint64 head_seq = 2;
+}
+
+message VerifyChainRequest {}
+
+message VerifyChainResponse {
+  bool valid = 1;
+  uint64 checked_count = 2;
+  uint64 head_seq = 3;
+  string head_hash = 4;
+  optional uint64 corrupted_seq = 5;
+  optional string expected_hash = 6;
+  optional string actual_hash = 7;
+  optional string reason = 8;
+}
+
+message SeqRange {
+  uint64 from_seq = 1;
+  uint64 to_seq = 2;
+}
+
+message OffsetRange {
+  int64 from_offset = 1;
+  int64 to_offset = 2;
+}
+
+message ReplayRequest {
+  oneof range {
+    SeqRange seq_range = 1;
+    OffsetRange offset_range = 2;
+  }
+}
+
+message AccountBalance {
+  string account_code = 1;
+  string currency = 2;
+  int64 debit_cents = 3;
+  int64 credit_cents = 4;
+  int64 net_cents = 5;
+}
+
+message CurrencyTotals {
+  string currency = 1;
+  int64 total_debits_cents = 2;
+  int64 total_credits_cents = 3;
+}
+
+message ReplayResponse {
+  uint64 entry_count = 1;
+  uint64 from_seq = 2;
+  uint64 to_seq = 3;
+  repeated AccountBalance balances = 4;
+  repeated CurrencyTotals totals = 5;
+}
+
+message ValidateInvoiceRequest {
+  string format = 1;
+  string profile = 2;
+  string payload = 3;
+  bool commit_to_ledger = 4;
+  string idempotency_key = 5;
+}
+
+message ValidationDiagnostic {
+  string rule_id = 1;
+  string severity = 2;
+  string field_path = 3;
+  string message = 4;
+}
+
+message ValidateInvoiceResponse {
+  bool valid = 1;
+  string profile = 2;
+  string invoice_id = 3;
+  string currency = 4;
+  int64 total_cents = 5;
+  int64 tax_total_cents = 6;
+  repeated ValidationDiagnostic diagnostics = 7;
+  repeated EntryLine proposed_lines = 8;
+  LedgerEntry committed_entry = 9;
+}
+
+message GetSnapshotRequest {}
+
+message GetSnapshotResponse {
+  string status = 1;
+  bool ready = 2;
+  uint64 head_seq = 3;
+  string head_hash = 4;
+  bool chain_valid = 5;
+  bool tamper_active = 6;
+  repeated LedgerEntry entries = 7;
+  repeated AccountBalance balances = 8;
+  string generated_at_utc = 9;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  bool ready = 2;
+  uint64 head_seq = 3;
+  string kafka_mode = 4;
+}
