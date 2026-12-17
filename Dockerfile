@@ -9,9 +9,14 @@ COPY web/ ./
 ENV NEXT_PUBLIC_API_BASE=""
 RUN npm run build
 
-# Stage 2: Rust release binary (Debian 12 glibc matching distroless cc-debian12 and protoc-bin-vendored)
+# Stage 2: Static musl Rust release binary (Debian 12 glibc host runs protoc-bin-vendored natively)
 FROM rust:1-bookworm AS rust-builder
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends musl-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-unknown-linux-musl
 
 ENV CARGO_BUILD_JOBS=2
 ENV CARGO_INCREMENTAL=0
@@ -23,13 +28,15 @@ COPY fixtures ./fixtures
 COPY benches ./benches
 COPY src ./src
 
-RUN cargo build --release --locked --bin veriledger
+RUN CC_x86_64_unknown_linux_musl=musl-gcc \
+    cargo build --release --locked --target x86_64-unknown-linux-musl --bin veriledger \
+    && strip /app/target/x86_64-unknown-linux-musl/release/veriledger
 
-# Stage 3: Minimal non-root distroless runtime
-FROM gcr.io/distroless/cc-debian12:nonroot
+# Stage 3: Minimal non-root static distroless runtime (zero libc6 / zero shell)
+FROM gcr.io/distroless/static:nonroot
 WORKDIR /app
 
-COPY --from=rust-builder /app/target/release/veriledger /app/veriledger
+COPY --from=rust-builder /app/target/x86_64-unknown-linux-musl/release/veriledger /app/veriledger
 COPY --from=rust-builder /app/migrations /app/migrations
 COPY --from=rust-builder /app/fixtures /app/fixtures
 COPY --from=web-builder /app/web/out /app/static
