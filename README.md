@@ -2,7 +2,7 @@
 
 Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, Peppol BIS 3.0 / EU ViDA / JP-PINT e-invoice validation, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
 
-**Live Sandbox (zero-login):** https://veriledger-edge.stackproof-labs.workers.dev (Cloudflare Workers static edge + `GlobalGateDO` quota gate -> Rust backend on Render Free -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
+**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + `GlobalGateDO` quota gate -> Rust backend on Render Free -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
 
 ## Architecture
 
