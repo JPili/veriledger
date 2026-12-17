@@ -91,10 +91,11 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+        <div className="action-group--tight">
           <button
             type="button"
             className={`btn btn-compact ${mode === "seq" ? "btn-primary" : ""}`}
+            aria-pressed={mode === "seq"}
             onClick={() => {
               setMode("seq");
               setFromVal("1");
@@ -108,6 +109,7 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
           <button
             type="button"
             className={`btn btn-compact ${mode === "offset" ? "btn-primary" : ""}`}
+            aria-pressed={mode === "offset"}
             onClick={() => {
               setMode("offset");
               setFromVal("0");
@@ -121,17 +123,9 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
         </div>
       </div>
 
-      <div className="sheet-body" style={{ display: "grid", gap: "16px" }}>
-        <form
-          onSubmit={handleSubmit}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "flex-end",
-            gap: "12px",
-          }}
-        >
-          <div style={{ width: "140px" }}>
+      <div className="sheet-body sheet-body-stack--lg">
+        <form onSubmit={handleSubmit} className="replay-form">
+          <div className="replay-field">
             <label className="field-label" htmlFor="replay-from">
               {mode === "seq" ? "From Seq" : "From Offset"}
             </label>
@@ -147,7 +141,7 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
             />
           </div>
 
-          <div style={{ width: "140px" }}>
+          <div className="replay-field">
             <label className="field-label" htmlFor="replay-to">
               {mode === "seq" ? "To Seq" : "To Offset"}
             </label>
@@ -187,7 +181,9 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
               data-testid="btn-replay-midpoint"
             >
               <History size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>Replay 1..{Math.max(1, Math.floor(headSeq / 2))} (Midpoint)</span>
+              <span className="tabular-nums">
+                Replay 1..{Math.max(1, Math.floor(headSeq / 2))} (Midpoint)
+              </span>
             </button>
           )}
         </form>
@@ -203,19 +199,17 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
         )}
 
         {result && (
-          <div style={{ display: "grid", gap: "16px" }} data-testid="replay-results">
+          <div className="sheet-body-stack--lg" data-testid="replay-results">
             <div className="inline-alert inline-alert--ok">
-              <div style={{ display: "grid", gap: "6px" }}>
-                <div
-                  style={{ display: "flex", alignItems: "center", gap: "8px" }}
-                >
+              <div className="alert-stack">
+                <div className="alert-heading">
                   <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                   <strong>
                     Zero-Sum Conservation Verified across {result.entry_count}{" "}
                     entries (seq #{result.from_seq}..#{result.to_seq})
                   </strong>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                <div className="action-group">
                   {currencies.map((cur) => {
                     const dr = result.total_debits_by_currency[cur] ?? 0;
                     const cr = result.total_credits_by_currency[cur] ?? 0;
@@ -250,10 +244,7 @@ export function ReplayWorkbench({ headSeq, maxOffset }: ReplayWorkbenchProps) {
                 <tbody>
                   {result.balances.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={5}
-                        style={{ color: "var(--color-ink-secondary)" }}
-                      >
+                      <td colSpan={5} className="text-secondary">
                         No account movements in this replay window.
                       </td>
                     </tr>

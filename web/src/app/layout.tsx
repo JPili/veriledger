@@ -12,6 +12,12 @@ export const metadata: Metadata = {
   title: "VeriLedger: SHA-256 Merkle Audit Ledger & E-Invoice Compliance Sandbox",
   description:
     "Open-source double-entry SHA-256 Merkle audit ledger, point-in-time replay, Peppol BIS 3.0 / EU ViDA / JP-PINT validator, and redacted W3C trace waterfall sandbox.",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "32x32" },
+    ],
+  },
 };
 
 export default function RootLayout({

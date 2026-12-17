@@ -265,7 +265,7 @@ export default function VeriLedgerExplorerPage() {
       : tamperResult?.tampered_seq ?? null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}>
+    <div className="page-shell">
       <OperationalHeader
         readiness={readiness}
         headSeq={headSeq}
@@ -280,7 +280,7 @@ export default function VeriLedgerExplorerPage() {
         onRefresh={() => void hydrateSnapshot(0)}
       />
 
-      <main id="main-workbench" className="workspace" style={{ flex: 1 }}>
+      <main id="main-workbench" className="workspace">
         {readiness === "warming_up" && (
           <WarmingBanner
             phase={warmingPhase}

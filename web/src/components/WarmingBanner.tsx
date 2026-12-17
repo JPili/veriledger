@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Clock, RefreshCw } from "lucide-react";
+import { AlertTriangle, Clock, RefreshCw } from "lucide-react";
 
 interface WarmingBannerProps {
   phase: string;
@@ -32,11 +32,15 @@ export function WarmingBanner({
       data-testid="warming-banner"
     >
       <div className="warmup-row">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-          <Clock size={16} strokeWidth={2} aria-hidden="true" />
+        <span className="warmup-message">
+          <span className="badge badge--quarantine">
+            <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
+            <span>202 WARMING UP</span>
+          </span>
+          <Clock size={15} strokeWidth={2} aria-hidden="true" />
           <span>
-            <strong>202 Accepted: Warming Up ({phase})</strong> · Hydrating
-            PostgreSQL ledger &amp; Kafka tail. Retry #{retryAttempt + 1} in{" "}
+            <strong>Origin warming up ({phase})</strong> · Hydrating PostgreSQL
+            ledger &amp; Kafka tail. Retry #{retryAttempt + 1} in{" "}
             <span className="mono">{secondsRemaining}s</span>.
           </span>
         </span>

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { GitBranch, RefreshCw, ShieldAlert } from "lucide-react";
+import { CornerDownRight, GitBranch, RefreshCw, ShieldAlert } from "lucide-react";
 import { ApiClientError, fetchTraces } from "@/lib/api";
 import { formatDurationFromNs, parseNsBigInt } from "@/lib/format";
 import type { OtelSpanRecord } from "@/lib/types";
@@ -122,20 +122,13 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
             <GitBranch size={16} strokeWidth={2} aria-hidden="true" />
             <span>W3C Trace Waterfall &amp; Redacted Span Inspector</span>
           </h2>
-          <p className="sheet-subtitle">
+          <p className="sheet-subtitle tabular-nums">
             64-bit nanosecond span alignment via BigInt across HTTP, gRPC,
             outbox, and database layers ({spans.length} buffered).
           </p>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: "8px",
-          }}
-        >
+        <div className="action-group">
           {traceIds.length > 0 && (
             <>
               <label htmlFor="trace-selector" className="sr-only">
@@ -143,8 +136,7 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
               </label>
               <select
                 id="trace-selector"
-                className="field-select field-select-mono"
-                style={{ width: "auto", maxWidth: "280px" }}
+                className="field-select field-select-mono trace-select"
                 value={activeTraceId ?? ""}
                 onChange={(e) => {
                   setSelectedSpanId(null);
@@ -176,19 +168,15 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
 
       {traceError && (
         <div
-          className="inline-alert inline-alert--warn"
+          className="inline-alert inline-alert--warn trace-alert-wrap"
           role="alert"
-          style={{ margin: "12px 16px 0" }}
         >
           <span>{traceError}</span>
         </div>
       )}
 
       {traceSpans.length === 0 ? (
-        <div
-          className="sheet-body"
-          style={{ color: "var(--color-ink-secondary)", fontSize: "var(--text-sm)" }}
-        >
+        <div className="sheet-body waterfall-empty">
           No OpenTelemetry spans recorded in the 5,000-row ring buffer yet.
           Trigger chain verification, double-entry append, or invoice validation
           to inspect live spans.
@@ -230,32 +218,25 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
                   data-testid={`span-row-${span.span_id}`}
                 >
                   <div
-                    style={{
-                      paddingLeft: isChild ? "16px" : "0px",
-                      minWidth: 0,
-                    }}
+                    className={
+                      isChild
+                        ? "waterfall-span-label--child"
+                        : "waterfall-span-label"
+                    }
                   >
-                    <div
-                      className="mono"
-                      style={{
-                        fontSize: "var(--text-xs)",
-                        fontWeight: 600,
-                        color: "var(--color-ink-primary)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {isChild ? "|- " : ""}
-                      {span.name}
+                    <div className="mono waterfall-span-name">
+                      {isChild && (
+                        <CornerDownRight
+                          size={12}
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="waterfall-span-name-text">
+                        {span.name}
+                      </span>
                     </div>
-                    <div
-                      className="mono"
-                      style={{
-                        fontSize: "var(--text-xs)",
-                        color: "var(--color-ink-secondary)",
-                      }}
-                    >
+                    <div className="mono waterfall-span-meta">
                       {span.service_name} · seq {span.seq_id}
                     </div>
                   </div>
@@ -271,15 +252,9 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
                   </div>
 
                   <div
-                    className="mono tabular-nums"
-                    style={{
-                      fontSize: "var(--text-xs)",
-                      textAlign: "right",
-                      color: isError
-                        ? "var(--color-rejected-ink)"
-                        : "var(--color-ink-primary)",
-                      fontWeight: isError ? 600 : 500,
-                    }}
+                    className={`mono tabular-nums waterfall-duration ${
+                      isError ? "waterfall-duration--error" : ""
+                    }`}
                   >
                     {formatDurationFromNs(durNs)}
                   </div>
@@ -295,20 +270,8 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
           >
             {activeSpan ? (
               <div>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "8px",
-                    paddingBottom: "8px",
-                    borderBottom: "1px solid var(--color-hairline)",
-                  }}
-                >
-                  <span
-                    className="mono"
-                    style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}
-                  >
+                <div className="inspector-header">
+                  <span className="mono inspector-span-name">
                     {activeSpan.name}
                   </span>
                   <span
@@ -324,23 +287,19 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
 
                 <dl className="attr-grid">
                   <dt className="attr-key">trace_id</dt>
-                  <dd className="attr-val" style={{ margin: 0 }}>
-                    {activeSpan.trace_id}
-                  </dd>
+                  <dd className="attr-val">{activeSpan.trace_id}</dd>
                   <dt className="attr-key">span_id</dt>
-                  <dd className="attr-val" style={{ margin: 0 }}>
-                    {activeSpan.span_id}
-                  </dd>
+                  <dd className="attr-val">{activeSpan.span_id}</dd>
                   <dt className="attr-key">parent_span_id</dt>
-                  <dd className="attr-val" style={{ margin: 0 }}>
+                  <dd className="attr-val">
                     {activeSpan.parent_span_id || "root"}
                   </dd>
                   <dt className="attr-key">start_time_ns</dt>
-                  <dd className="attr-val" style={{ margin: 0 }}>
+                  <dd className="attr-val">
                     {String(activeSpan.start_time_ns)}
                   </dd>
                   <dt className="attr-key">duration_ns</dt>
-                  <dd className="attr-val" style={{ margin: 0 }}>
+                  <dd className="attr-val">
                     {String(activeSpan.duration_ns)} (
                     {formatDurationFromNs(parseNsBigInt(activeSpan.duration_ns))})
                   </dd>
@@ -354,13 +313,9 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
                         <React.Fragment key={key}>
                           <dt className="attr-key">{key}</dt>
                           <dd
-                            className={`attr-val ${redacted ? "attr-val--redacted" : ""}`}
-                            style={{
-                              margin: 0,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px",
-                            }}
+                            className={`attr-val attr-val--inline ${
+                              redacted ? "attr-val--redacted" : ""
+                            }`}
                           >
                             {redacted && (
                               <ShieldAlert

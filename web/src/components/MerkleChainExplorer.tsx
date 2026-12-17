@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertOctagon,
+  AlertTriangle,
   CheckCircle2,
   Copy,
   FilePlus2,
@@ -158,43 +159,25 @@ export function MerkleChainExplorer({
   };
 
   return (
-    <div
-      style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)" }}
-      data-testid="panel-ledger-explorer"
-    >
+    <div className="panel-stack" data-testid="panel-ledger-explorer">
       {verifyResult && !verifyResult.valid && (
         <div
           className="inline-alert inline-alert--error"
           role="alert"
           data-testid="tamper-alert-banner"
         >
-          <div style={{ minWidth: 0, flex: "1 1 320px" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                marginBottom: "6px",
-              }}
-            >
+          <div className="alert-content">
+            <div className="alert-title-row">
               <AlertOctagon size={17} strokeWidth={2} aria-hidden="true" />
               <strong>
                 Merkle Chain Break Pinpointed at Sequence #{corruptedSeq ?? "?"}
               </strong>
             </div>
-            <p style={{ margin: "0 0 8px", fontSize: "var(--text-xs)" }}>
+            <p className="alert-reason">
               {verifyResult.reason ||
                 "Recomputed SHA-256 entry hash does not match stored entry_hash."}
             </p>
-            <div
-              className="mono"
-              style={{
-                fontSize: "var(--text-xs)",
-                display: "grid",
-                gap: "4px",
-                wordBreak: "break-all",
-              }}
-            >
+            <div className="mono alert-hash-grid">
               <div>
                 <strong>Expected:</strong>{" "}
                 {verifyResult.expected_hash || "--"}
@@ -205,16 +188,7 @@ export function MerkleChainExplorer({
             </div>
             {tamperResult && (
               <div
-                className="mono"
-                style={{
-                  marginTop: "8px",
-                  padding: "8px 10px",
-                  background: "var(--color-surface)",
-                  border: "1px solid var(--color-rejected-border)",
-                  borderRadius: "var(--radius-sm)",
-                  fontSize: "var(--text-xs)",
-                  wordBreak: "break-all",
-                }}
+                className="mono tamper-diff-box"
                 data-testid="tamper-snippet-diff"
               >
                 <div>
@@ -247,17 +221,14 @@ export function MerkleChainExplorer({
           role="status"
           data-testid="verify-proof-banner"
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <div className="alert-inline-row">
             <CheckCircle2 size={17} strokeWidth={2} aria-hidden="true" />
             <div>
               <strong>
                 Genesis-to-Head Proof Verified ({verifyResult.checked_count}{" "}
                 entries intact)
               </strong>
-              <div
-                className="mono"
-                style={{ fontSize: "var(--text-xs)", wordBreak: "break-all" }}
-              >
+              <div className="mono alert-inline-meta">
                 HEAD #{verifyResult.head_seq} · {verifyResult.head_hash}
               </div>
             </div>
@@ -274,447 +245,407 @@ export function MerkleChainExplorer({
       )}
 
       <div className="workbench-split">
-        <div style={{ display: "grid", gap: "var(--space-5)", minWidth: 0 }}>
+        <div className="column-stack">
           <section
             className="sheet-panel"
             aria-labelledby="chain-explorer-heading"
           >
-          <div className="sheet-header">
-            <div>
-              <h2 id="chain-explorer-heading" className="sheet-heading">
-                <Link2 size={16} strokeWidth={2} aria-hidden="true" />
-                <span>Merkle Hash-Chain Explorer ({entries.length})</span>
-              </h2>
-              <p className="sheet-subtitle">
-                Append-only SHA-256 chain linked from genesis 0000... to head.
-              </p>
+            <div className="sheet-header">
+              <div>
+                <h2 id="chain-explorer-heading" className="sheet-heading">
+                  <Link2 size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>Merkle Hash-Chain Explorer ({entries.length})</span>
+                </h2>
+                <p className="sheet-subtitle">
+                  Append-only SHA-256 chain linked from genesis 0000... to head.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-compact btn-primary"
+                onClick={() => setShowAppendForm((prev) => !prev)}
+                disabled={tamperActive}
+                data-testid="btn-toggle-append"
+              >
+                <FilePlus2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{showAppendForm ? "Close Form" : "Append Double-Entry"}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-compact btn-primary"
-              onClick={() => setShowAppendForm((prev) => !prev)}
-              disabled={tamperActive}
-              data-testid="btn-toggle-append"
-            >
-              <FilePlus2 size={13} strokeWidth={1.75} aria-hidden="true" />
-              <span>{showAppendForm ? "Close Form" : "Append Double-Entry"}</span>
-            </button>
-          </div>
 
-          {showAppendForm && (
-            <form
-              onSubmit={handleSubmitEntry}
-              style={{
-                padding: "var(--space-4)",
-                borderBottom: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface-hover)",
-              }}
-              data-testid="append-entry-form"
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "8px",
-                  marginBottom: "12px",
-                }}
+            {showAppendForm && (
+              <form
+                onSubmit={handleSubmitEntry}
+                className="append-drawer"
+                data-testid="append-entry-form"
               >
-                <strong style={{ fontSize: "var(--text-sm)" }}>
-                  New Checked i64 Double-Entry
-                </strong>
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn btn-compact"
-                    onClick={() => {
-                      setAppendError(null);
-                      setIdempotencyKey(makeIdempotencyKey());
-                      setLines([
-                        {
-                          account_code: "1010:CashSettlement",
-                          direction: "DEBIT",
-                          amount_cents: 242000,
-                          currency: "EUR",
-                        },
-                        {
-                          account_code: "4000:InvoiceRevenue",
-                          direction: "CREDIT",
-                          amount_cents: 200000,
-                          currency: "EUR",
-                        },
-                        {
-                          account_code: "2100:TaxPayable",
-                          direction: "CREDIT",
-                          amount_cents: 42000,
-                          currency: "EUR",
-                        },
-                      ]);
-                    }}
-                  >
-                    Load Balanced Sample
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-compact"
-                    onClick={() => {
-                      setAppendError(null);
-                      setIdempotencyKey(makeIdempotencyKey());
-                      setLines([
-                        {
-                          account_code: "1010:CashSettlement",
-                          direction: "DEBIT",
-                          amount_cents: 10000,
-                          currency: "USD",
-                        },
-                        {
-                          account_code: "4000:InvoiceRevenue",
-                          direction: "CREDIT",
-                          amount_cents: 9900,
-                          currency: "USD",
-                        },
-                      ]);
-                    }}
-                  >
-                    Load Unbalanced (Test 422)
-                  </button>
+                <div className="append-drawer-header">
+                  <strong className="append-drawer-title">
+                    New Checked i64 Double-Entry
+                  </strong>
+                  <div className="action-group--tight">
+                    <button
+                      type="button"
+                      className="btn btn-compact"
+                      onClick={() => {
+                        setAppendError(null);
+                        setIdempotencyKey(makeIdempotencyKey());
+                        setLines([
+                          {
+                            account_code: "1010:CashSettlement",
+                            direction: "DEBIT",
+                            amount_cents: 242000,
+                            currency: "EUR",
+                          },
+                          {
+                            account_code: "4000:InvoiceRevenue",
+                            direction: "CREDIT",
+                            amount_cents: 200000,
+                            currency: "EUR",
+                          },
+                          {
+                            account_code: "2100:TaxPayable",
+                            direction: "CREDIT",
+                            amount_cents: 42000,
+                            currency: "EUR",
+                          },
+                        ]);
+                      }}
+                    >
+                      Load Balanced Sample
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-compact"
+                      onClick={() => {
+                        setAppendError(null);
+                        setIdempotencyKey(makeIdempotencyKey());
+                        setLines([
+                          {
+                            account_code: "1010:CashSettlement",
+                            direction: "DEBIT",
+                            amount_cents: 10000,
+                            currency: "USD",
+                          },
+                          {
+                            account_code: "4000:InvoiceRevenue",
+                            direction: "CREDIT",
+                            amount_cents: 9900,
+                            currency: "USD",
+                          },
+                        ]);
+                      }}
+                    >
+                      Load Unbalanced (Test 422)
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                  gap: "10px",
-                  marginBottom: "12px",
-                }}
-              >
-                <div>
-                  <label className="field-label" htmlFor="entry-idem-key">
-                    Idempotency Key
-                  </label>
-                  <input
-                    id="entry-idem-key"
-                    className="field-input field-input-mono"
-                    value={idempotencyKey}
-                    onChange={(e) => setIdempotencyKey(e.target.value)}
-                    required
-                  />
+                <div className="append-meta-grid">
+                  <div>
+                    <label className="field-label" htmlFor="entry-idem-key">
+                      Idempotency Key
+                    </label>
+                    <input
+                      id="entry-idem-key"
+                      className="field-input field-input-mono"
+                      value={idempotencyKey}
+                      onChange={(e) => setIdempotencyKey(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="entry-source-svc">
+                      Source Service
+                    </label>
+                    <input
+                      id="entry-source-svc"
+                      className="field-input field-input-mono"
+                      value={sourceService}
+                      onChange={(e) => setSourceService(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="entry-corr-id">
+                      Correlation ID
+                    </label>
+                    <input
+                      id="entry-corr-id"
+                      className="field-input field-input-mono"
+                      value={correlationId}
+                      onChange={(e) => setCorrelationId(e.target.value)}
+                      required
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="field-label" htmlFor="entry-source-svc">
-                    Source Service
-                  </label>
-                  <input
-                    id="entry-source-svc"
-                    className="field-input field-input-mono"
-                    value={sourceService}
-                    onChange={(e) => setSourceService(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="field-label" htmlFor="entry-corr-id">
-                    Correlation ID
-                  </label>
-                  <input
-                    id="entry-corr-id"
-                    className="field-input field-input-mono"
-                    value={correlationId}
-                    onChange={(e) => setCorrelationId(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
 
-              <div style={{ display: "grid", gap: "8px", marginBottom: "12px" }}>
-                {lines.map((line, idx) => (
-                  <div key={idx} className="append-line-grid">
-                    <div>
-                      <label
-                        className="field-label"
-                        htmlFor={`line-account-${idx}`}
+                <div className="append-lines-stack">
+                  {lines.map((line, idx) => (
+                    <div key={idx} className="append-line-grid">
+                      <div>
+                        <label
+                          className="field-label"
+                          htmlFor={`line-account-${idx}`}
+                        >
+                          Account Code
+                        </label>
+                        <input
+                          id={`line-account-${idx}`}
+                          className="field-input field-input-mono"
+                          value={line.account_code}
+                          onChange={(e) => {
+                            const next = [...lines];
+                            next[idx] = {
+                              ...next[idx],
+                              account_code: e.target.value,
+                            };
+                            setLines(next);
+                          }}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label
+                          className="field-label"
+                          htmlFor={`line-dir-${idx}`}
+                        >
+                          Direction
+                        </label>
+                        <select
+                          id={`line-dir-${idx}`}
+                          className="field-select field-select-mono"
+                          value={line.direction}
+                          onChange={(e) => {
+                            const next = [...lines];
+                            next[idx] = {
+                              ...next[idx],
+                              direction: e.target.value as "DEBIT" | "CREDIT",
+                            };
+                            setLines(next);
+                          }}
+                        >
+                          <option value="DEBIT">DEBIT</option>
+                          <option value="CREDIT">CREDIT</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          className="field-label"
+                          htmlFor={`line-amount-${idx}`}
+                        >
+                          Minor Units
+                        </label>
+                        <input
+                          id={`line-amount-${idx}`}
+                          className="field-input field-input-mono"
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={line.amount_cents}
+                          onChange={(e) => {
+                            const next = [...lines];
+                            next[idx] = {
+                              ...next[idx],
+                              amount_cents: Number(e.target.value),
+                            };
+                            setLines(next);
+                          }}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label
+                          className="field-label"
+                          htmlFor={`line-ccy-${idx}`}
+                        >
+                          CCY
+                        </label>
+                        <input
+                          id={`line-ccy-${idx}`}
+                          className="field-input field-input-mono"
+                          maxLength={3}
+                          value={line.currency}
+                          onChange={(e) => {
+                            const next = [...lines];
+                            next[idx] = {
+                              ...next[idx],
+                              currency: e.target.value.toUpperCase(),
+                            };
+                            setLines(next);
+                          }}
+                          required
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-compact"
+                        onClick={() =>
+                          setLines(lines.filter((_, i) => i !== idx))
+                        }
+                        disabled={lines.length <= 2}
+                        aria-label={`Remove line ${idx + 1}`}
                       >
-                        Account Code
-                      </label>
-                      <input
-                        id={`line-account-${idx}`}
-                        className="field-input field-input-mono"
-                        value={line.account_code}
-                        onChange={(e) => {
-                          const next = [...lines];
-                          next[idx] = {
-                            ...next[idx],
-                            account_code: e.target.value,
-                          };
-                          setLines(next);
-                        }}
-                        required
-                      />
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
                     </div>
-                    <div>
-                      <label
-                        className="field-label"
-                        htmlFor={`line-dir-${idx}`}
-                      >
-                        Direction
-                      </label>
-                      <select
-                        id={`line-dir-${idx}`}
-                        className="field-select field-select-mono"
-                        value={line.direction}
-                        onChange={(e) => {
-                          const next = [...lines];
-                          next[idx] = {
-                            ...next[idx],
-                            direction: e.target.value as "DEBIT" | "CREDIT",
-                          };
-                          setLines(next);
-                        }}
-                      >
-                        <option value="DEBIT">DEBIT</option>
-                        <option value="CREDIT">CREDIT</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label
-                        className="field-label"
-                        htmlFor={`line-amount-${idx}`}
-                      >
-                        Minor Units
-                      </label>
-                      <input
-                        id={`line-amount-${idx}`}
-                        className="field-input field-input-mono"
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={line.amount_cents}
-                        onChange={(e) => {
-                          const next = [...lines];
-                          next[idx] = {
-                            ...next[idx],
-                            amount_cents: Number(e.target.value),
-                          };
-                          setLines(next);
-                        }}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label
-                        className="field-label"
-                        htmlFor={`line-ccy-${idx}`}
-                      >
-                        CCY
-                      </label>
-                      <input
-                        id={`line-ccy-${idx}`}
-                        className="field-input field-input-mono"
-                        maxLength={3}
-                        value={line.currency}
-                        onChange={(e) => {
-                          const next = [...lines];
-                          next[idx] = {
-                            ...next[idx],
-                            currency: e.target.value.toUpperCase(),
-                          };
-                          setLines(next);
-                        }}
-                        required
-                      />
-                    </div>
+                  ))}
+                </div>
+
+                <div className="append-footer">
+                  <div className="action-group">
+                    {Object.entries(draftTotals).map(([cur, t]) => {
+                      const balanced = t.debit === t.credit && t.debit > 0;
+                      return (
+                        <span
+                          key={cur}
+                          className={`badge ${
+                            balanced ? "badge--pass" : "badge--fail"
+                          }`}
+                        >
+                          {cur}: DR {formatMinorUnits(t.debit, cur)} / CR{" "}
+                          {formatMinorUnits(t.credit, cur)}
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  <div className="action-group">
                     <button
                       type="button"
                       className="btn btn-compact"
                       onClick={() =>
-                        setLines(lines.filter((_, i) => i !== idx))
+                        setLines([
+                          ...lines,
+                          {
+                            account_code: "2100:TaxPayable",
+                            direction: "CREDIT",
+                            amount_cents: 0,
+                            currency: lines[0]?.currency || "EUR",
+                          },
+                        ])
                       }
-                      disabled={lines.length <= 2}
-                      aria-label={`Remove line ${idx + 1}`}
                     >
-                      <Trash2 size={13} aria-hidden="true" />
+                      <Plus size={13} aria-hidden="true" />
+                      <span>Add Line</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-compact btn-primary"
+                      disabled={busyAction !== null}
+                      data-testid="btn-submit-entry"
+                    >
+                      {busyAction === "append" ? "Appending..." : "Commit Entry"}
                     </button>
                   </div>
-                ))}
-              </div>
+                </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "10px",
-                }}
-              >
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  {Object.entries(draftTotals).map(([cur, t]) => {
-                    const balanced = t.debit === t.credit && t.debit > 0;
-                    return (
-                      <span
-                        key={cur}
-                        className={`badge ${
-                          balanced ? "badge--pass" : "badge--fail"
-                        }`}
+                {appendError && (
+                  <div
+                    className="inline-alert inline-alert--error alert-spacer"
+                    role="alert"
+                    data-testid="append-error-box"
+                  >
+                    <span>{appendError}</span>
+                  </div>
+                )}
+              </form>
+            )}
+
+            {loading ? (
+              <div className="skeleton-stack">
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+              </div>
+            ) : entries.length === 0 ? (
+              <div className="sheet-body">
+                <p className="empty-copy">
+                  No ledger entries committed yet. Append a checked double-entry
+                  transaction above or commit a validated e-invoice from the
+                  Invoice Validator tab.
+                </p>
+              </div>
+            ) : (
+              <ul className="chain-list" data-testid="merkle-chain-list">
+                {entries.map((entry) => {
+                  const isCorrupted = corruptedSeq === entry.seq;
+                  const isSelected = activeEntry?.seq === entry.seq;
+                  const isPendingKafka =
+                    entry.kafka_offset === null ||
+                    entry.kafka_offset === undefined;
+
+                  return (
+                    <li key={entry.seq}>
+                      <button
+                        type="button"
+                        className="chain-row-btn"
+                        aria-pressed={isSelected}
+                        data-selected={isSelected ? "true" : "false"}
+                        data-corrupted={isCorrupted ? "true" : "false"}
+                        data-pending={
+                          !isCorrupted && isPendingKafka ? "true" : "false"
+                        }
+                        onClick={() => setSelectedSeq(entry.seq)}
+                        data-testid={`chain-row-${entry.seq}`}
                       >
-                        {cur}: DR {formatMinorUnits(t.debit, cur)} / CR{" "}
-                        {formatMinorUnits(t.credit, cur)}
-                      </span>
-                    );
-                  })}
-                </div>
-
-                <div style={{ display: "flex", gap: "8px" }}>
-                  <button
-                    type="button"
-                    className="btn btn-compact"
-                    onClick={() =>
-                      setLines([
-                        ...lines,
-                        {
-                          account_code: "2100:TaxPayable",
-                          direction: "CREDIT",
-                          amount_cents: 0,
-                          currency: lines[0]?.currency || "EUR",
-                        },
-                      ])
-                    }
-                  >
-                    <Plus size={13} aria-hidden="true" />
-                    <span>Add Line</span>
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn btn-compact btn-primary"
-                    disabled={busyAction !== null}
-                    data-testid="btn-submit-entry"
-                  >
-                    {busyAction === "append" ? "Appending..." : "Commit Entry"}
-                  </button>
-                </div>
-              </div>
-
-              {appendError && (
-                <div
-                  className="inline-alert inline-alert--error"
-                  style={{ marginTop: "10px" }}
-                  role="alert"
-                  data-testid="append-error-box"
-                >
-                  <span>{appendError}</span>
-                </div>
-              )}
-            </form>
-          )}
-
-          {loading ? (
-            <div style={{ padding: "16px", display: "grid", gap: "10px" }}>
-              <div className="skeleton-row" />
-              <div className="skeleton-row" />
-              <div className="skeleton-row" />
-            </div>
-          ) : entries.length === 0 ? (
-            <div className="sheet-body">
-              <p style={{ margin: 0, color: "var(--color-ink-secondary)" }}>
-                No ledger entries committed yet. Append a checked double-entry
-                transaction above or commit a validated e-invoice from the
-                Invoice Validator tab.
-              </p>
-            </div>
-          ) : (
-            <ul className="chain-list" data-testid="merkle-chain-list">
-              {entries.map((entry) => {
-                const isCorrupted = corruptedSeq === entry.seq;
-                const isSelected = activeEntry?.seq === entry.seq;
-                const isPendingKafka =
-                  entry.kafka_offset === null ||
-                  entry.kafka_offset === undefined;
-
-                return (
-                  <li key={entry.seq}>
-                    <button
-                      type="button"
-                      className="chain-row-btn"
-                      aria-pressed={isSelected}
-                      data-selected={isSelected ? "true" : "false"}
-                      data-corrupted={isCorrupted ? "true" : "false"}
-                      data-pending={
-                        !isCorrupted && isPendingKafka ? "true" : "false"
-                      }
-                      onClick={() => setSelectedSeq(entry.seq)}
-                      data-testid={`chain-row-${entry.seq}`}
-                    >
-                      <div className="chain-rail-cell" aria-hidden="true">
-                        <span className="chain-rail-line" />
-                        <span className="chain-node" />
-                      </div>
-                      <div className="chain-content">
-                        <div className="chain-top">
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "8px",
-                              flexWrap: "wrap",
-                            }}
-                          >
-                            <strong
-                              className="mono"
-                              style={{ fontSize: "var(--text-sm)" }}
-                            >
-                              seq #{entry.seq}
-                            </strong>
-                            <span className="badge">{entry.source_service}</span>
-                            {isCorrupted ? (
-                              <span className="badge badge--fail">
-                                TAMPER DETECTED
-                              </span>
-                            ) : isPendingKafka ? (
-                              <span className="badge badge--quarantine">
-                                OUTBOX PENDING
-                              </span>
-                            ) : (
-                              <span className="badge badge--pass">
-                                VERIFIED
-                              </span>
-                            )}
+                        <div className="chain-rail-cell" aria-hidden="true">
+                          <span className="chain-rail-line" />
+                          <span className="chain-node" />
+                        </div>
+                        <div className="chain-content">
+                          <div className="chain-top">
+                            <div className="chain-badges">
+                              <strong className="mono chain-seq">
+                                seq #{entry.seq}
+                              </strong>
+                              <span className="badge">{entry.source_service}</span>
+                              {isCorrupted ? (
+                                <span className="badge badge--fail">
+                                  TAMPER DETECTED
+                                </span>
+                              ) : isPendingKafka ? (
+                                <span className="badge badge--quarantine">
+                                  <AlertTriangle
+                                    size={12}
+                                    strokeWidth={2}
+                                    aria-hidden="true"
+                                  />
+                                  <span>OUTBOX PENDING</span>
+                                </span>
+                              ) : (
+                                <span className="badge badge--pass">
+                                  VERIFIED
+                                </span>
+                              )}
+                            </div>
+                            <span className="mono chain-timestamp">
+                              {formatUtcTimestamp(entry.timestamp_utc)}
+                            </span>
                           </div>
-                          <span
-                            className="mono"
-                            style={{
-                              fontSize: "var(--text-xs)",
-                              color: "var(--color-ink-secondary)",
-                            }}
-                          >
-                            {formatUtcTimestamp(entry.timestamp_utc)}
-                          </span>
-                        </div>
 
-                        <div className="chain-meta mono">
-                          <span>
-                            prev: {truncateHash(entry.prev_hash, 8, 6)}
-                          </span>
-                          <span>
-                            hash: {truncateHash(entry.entry_hash, 10, 8)}
-                          </span>
-                          <span>
-                            kafka:{" "}
-                            {isPendingKafka
-                              ? "pending"
-                              : `offset ${entry.kafka_offset}`}
-                          </span>
-                          <span>{entry.lines.length} lines</span>
+                          <div className="chain-meta mono">
+                            <span>
+                              prev: {truncateHash(entry.prev_hash, 8, 6)}
+                            </span>
+                            <span>
+                              hash: {truncateHash(entry.entry_hash, 10, 8)}
+                            </span>
+                            <span>
+                              kafka:{" "}
+                              {isPendingKafka
+                                ? "pending"
+                                : `offset ${entry.kafka_offset}`}
+                            </span>
+                            <span>{entry.lines.length} lines</span>
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
           <section className="sheet-panel" aria-labelledby="balances-heading">
             <div className="sheet-header">
@@ -743,10 +674,7 @@ export function MerkleChainExplorer({
                 <tbody>
                   {balances.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={3}
-                        style={{ color: "var(--color-ink-secondary)" }}
-                      >
+                      <td colSpan={3} className="text-secondary">
                         No account balances recorded yet.
                       </td>
                     </tr>
@@ -771,164 +699,134 @@ export function MerkleChainExplorer({
           className="sheet-panel"
           aria-labelledby="entry-inspector-heading"
         >
-            <div className="sheet-header">
-              <div>
-                <h2 id="entry-inspector-heading" className="sheet-heading">
-                  <span>
-                    {activeEntry
-                      ? `Entry Inspector · seq #${activeEntry.seq}`
-                      : "Entry Inspector"}
-                  </span>
-                </h2>
-                <p className="sheet-subtitle">
-                  Canonical hash preimage &amp; checked integer-cent journal lines.
-                </p>
-              </div>
-              {activeEntry && !tamperActive && (
-                <button
-                  type="button"
-                  className="btn btn-compact btn-danger"
-                  onClick={() => onSelectTamperSeq(activeEntry.seq)}
-                  disabled={busyAction !== null}
-                  data-testid="btn-tamper-selected"
-                >
-                  <ShieldAlert size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Flip 1 Bit at #{activeEntry.seq}</span>
-                </button>
-              )}
+          <div className="sheet-header">
+            <div>
+              <h2 id="entry-inspector-heading" className="sheet-heading">
+                <span>
+                  {activeEntry
+                    ? `Entry Inspector · seq #${activeEntry.seq}`
+                    : "Entry Inspector"}
+                </span>
+              </h2>
+              <p className="sheet-subtitle">
+                Canonical hash preimage &amp; checked integer-cent journal lines.
+              </p>
             </div>
-
-            {activeEntry ? (
-              <div
-                className="sheet-body"
-                style={{ display: "grid", gap: "12px" }}
+            {activeEntry && !tamperActive && (
+              <button
+                type="button"
+                className="btn btn-compact btn-danger"
+                onClick={() => onSelectTamperSeq(activeEntry.seq)}
+                disabled={busyAction !== null}
+                data-testid="btn-tamper-selected"
               >
-                <div
-                  style={{
-                    display: "grid",
-                    gap: "8px",
-                    fontSize: "var(--text-xs)",
-                  }}
-                >
-                  <div>
-                    <span className="field-label">Entry Hash (SHA-256)</span>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <code
-                        className="mono"
-                        style={{ wordBreak: "break-all" }}
-                      >
-                        {activeEntry.entry_hash}
-                      </code>
-                      <button
-                        type="button"
-                        className="btn btn-compact"
-                        onClick={() => handleCopy(activeEntry.entry_hash)}
-                        aria-label="Copy entry hash"
-                      >
-                        <Copy size={12} aria-hidden="true" />
-                        <span>
-                          {copiedHash === activeEntry.entry_hash
-                            ? "Copied"
-                            : "Copy"}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
+                <ShieldAlert size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>Flip 1 Bit at #{activeEntry.seq}</span>
+              </button>
+            )}
+          </div>
 
-                  <div>
-                    <span className="field-label">Previous Hash Link</span>
-                    <code className="mono" style={{ wordBreak: "break-all" }}>
-                      {activeEntry.prev_hash}
+          {activeEntry ? (
+            <div className="sheet-body sheet-body-stack">
+              <div className="inspector-meta">
+                <div>
+                  <span className="field-label">Entry Hash (SHA-256)</span>
+                  <div className="hash-copy-row">
+                    <code className="mono hash-value">
+                      {activeEntry.entry_hash}
                     </code>
+                    <button
+                      type="button"
+                      className="btn btn-compact"
+                      onClick={() => handleCopy(activeEntry.entry_hash)}
+                      aria-label="Copy entry hash"
+                    >
+                      <Copy size={12} aria-hidden="true" />
+                      <span>
+                        {copiedHash === activeEntry.entry_hash
+                          ? "Copied"
+                          : "Copy"}
+                      </span>
+                    </button>
                   </div>
-
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: "12px",
-                      color: "var(--color-ink-secondary)",
-                    }}
-                  >
-                    <span>
-                      <strong>Idempotency:</strong>{" "}
-                      <code className="mono">
-                        {activeEntry.idempotency_key}
-                      </code>
-                    </span>
-                    <span>
-                      <strong>Correlation:</strong>{" "}
-                      <code className="mono">
-                        {activeEntry.correlation_id}
-                      </code>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="table-scroll">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Account</th>
-                        <th scope="col">Dir</th>
-                        <th scope="col" className="num">
-                          Minor Units
-                        </th>
-                        <th scope="col" className="num">
-                          Amount
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeEntry.lines.map((line, i) => (
-                        <tr key={i}>
-                          <td className="mono">{line.account_code}</td>
-                          <td>
-                            <span
-                              className={`badge ${
-                                line.direction === "DEBIT"
-                                  ? "badge--inflight"
-                                  : "badge--pass"
-                              }`}
-                            >
-                              {line.direction}
-                            </span>
-                          </td>
-                          <td className="num mono">{line.amount_cents}</td>
-                          <td className="num mono">
-                            {formatMinorUnits(line.amount_cents, line.currency)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
 
                 <div>
-                  <span className="field-label">
-                    Canonical Hash Preimage JSON
+                  <span className="field-label">Previous Hash Link</span>
+                  <code className="mono hash-value">
+                    {activeEntry.prev_hash}
+                  </code>
+                </div>
+
+                <div className="inspector-kv-row">
+                  <span>
+                    <strong>Idempotency:</strong>{" "}
+                    <code className="mono">{activeEntry.idempotency_key}</code>
                   </span>
-                  <pre className="code-block">
-                    {formatPrettyJson(activeEntry.canonical_json)}
-                  </pre>
+                  <span>
+                    <strong>Correlation:</strong>{" "}
+                    <code className="mono">{activeEntry.correlation_id}</code>
+                  </span>
                 </div>
               </div>
-            ) : (
-              <div className="sheet-body">
-                <p style={{ margin: 0, color: "var(--color-ink-secondary)" }}>
-                  Select a Merkle chain entry to inspect its hash linkage,
-                  double-entry lines, and canonical preimage JSON.
-                </p>
+
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Account</th>
+                      <th scope="col">Dir</th>
+                      <th scope="col" className="num">
+                        Minor Units
+                      </th>
+                      <th scope="col" className="num">
+                        Amount
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeEntry.lines.map((line, i) => (
+                      <tr key={i}>
+                        <td className="mono">{line.account_code}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              line.direction === "DEBIT"
+                                ? "badge--inflight"
+                                : ""
+                            }`}
+                          >
+                            {line.direction}
+                          </span>
+                        </td>
+                        <td className="num mono">{line.amount_cents}</td>
+                        <td className="num mono">
+                          {formatMinorUnits(line.amount_cents, line.currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </section>
+
+              <div>
+                <span className="field-label">
+                  Canonical Hash Preimage JSON
+                </span>
+                <pre className="code-block">
+                  {formatPrettyJson(activeEntry.canonical_json)}
+                </pre>
+              </div>
+            </div>
+          ) : (
+            <div className="sheet-body">
+              <p className="empty-copy">
+                Select a Merkle chain entry to inspect its hash linkage,
+                double-entry lines, and canonical preimage JSON.
+              </p>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

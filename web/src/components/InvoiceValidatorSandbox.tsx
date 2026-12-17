@@ -122,22 +122,14 @@ export function InvoiceValidatorSandbox({
           <span className="badge badge--ready">SYNTHETIC FIXTURES</span>
         </div>
 
-        <div className="sheet-body" style={{ display: "grid", gap: "12px" }}>
+        <div className="sheet-body sheet-body-stack">
           <div>
-            <span className="field-label">
+            <span className="field-label tabular-nums">
               Built-in Representative Fixtures ({fixtures.length})
             </span>
-            <div
-              style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}
-              data-testid="fixture-picker"
-            >
+            <div className="action-group--tight" data-testid="fixture-picker">
               {fixtures.length === 0 ? (
-                <span
-                  style={{
-                    fontSize: "var(--text-xs)",
-                    color: "var(--color-ink-secondary)",
-                  }}
-                >
+                <span className="empty-hint">
                   Waiting for fixture catalog from /api/v1/validate/fixtures...
                 </span>
               ) : (
@@ -148,6 +140,7 @@ export function InvoiceValidatorSandbox({
                     className={`btn btn-compact ${
                       selectedFixtureId === f.id ? "btn-primary" : ""
                     }`}
+                    aria-pressed={selectedFixtureId === f.id}
                     onClick={() => handlePickFixture(f)}
                     data-testid={`fixture-btn-${f.id}`}
                   >
@@ -158,13 +151,7 @@ export function InvoiceValidatorSandbox({
             </div>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "10px",
-            }}
-          >
+          <div className="field-grid-2">
             <div>
               <label className="field-label" htmlFor="validator-format">
                 Payload Format
@@ -214,9 +201,8 @@ export function InvoiceValidatorSandbox({
             </label>
             <textarea
               id="validator-payload"
-              className="field-textarea field-textarea-mono"
+              className="field-textarea field-textarea-mono payload-editor"
               rows={15}
-              style={{ minHeight: "280px" }}
               value={payload}
               onChange={(e) => setPayload(e.target.value)}
               spellCheck={false}
@@ -224,7 +210,7 @@ export function InvoiceValidatorSandbox({
             />
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          <div className="action-group">
             <button
               type="button"
               className="btn btn-primary"
@@ -285,9 +271,9 @@ export function InvoiceValidatorSandbox({
           )}
         </div>
 
-        <div className="sheet-body" style={{ display: "grid", gap: "16px" }}>
+        <div className="sheet-body sheet-body-stack--lg">
           {!result ? (
-            <p style={{ margin: 0, color: "var(--color-ink-secondary)" }}>
+            <p className="empty-copy">
               Select one of the 6 representative synthetic fixtures on the left
               (or edit the XML/JSON directly) and click{" "}
               <strong>Validate Invoice</strong> to inspect rule diagnostics,
@@ -300,9 +286,7 @@ export function InvoiceValidatorSandbox({
                   result.valid ? "inline-alert--ok" : "inline-alert--error"
                 }`}
               >
-                <div
-                  style={{ display: "flex", alignItems: "center", gap: "8px" }}
-                >
+                <div className="alert-heading">
                   {result.valid ? (
                     <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                   ) : (
@@ -312,7 +296,7 @@ export function InvoiceValidatorSandbox({
                       aria-hidden="true"
                     />
                   )}
-                  <div style={{ fontSize: "var(--text-xs)" }}>
+                  <div className="validator-summary-meta">
                     <strong>
                       Invoice {result.invoice_id || "--"} ({result.profile})
                     </strong>
@@ -337,13 +321,7 @@ export function InvoiceValidatorSandbox({
               </div>
 
               <div>
-                <h3
-                  style={{
-                    margin: "0 0 8px",
-                    fontSize: "var(--text-sm)",
-                    fontWeight: 600,
-                  }}
-                >
+                <h3 className="subsection-heading">
                   Rule Diagnostics ({result.diagnostics.length})
                 </h3>
                 <div className="table-scroll">
@@ -362,10 +340,7 @@ export function InvoiceValidatorSandbox({
                     <tbody>
                       {result.diagnostics.length === 0 ? (
                         <tr>
-                          <td
-                            colSpan={4}
-                            style={{ color: "var(--color-verified-ink)" }}
-                          >
+                          <td colSpan={4} className="text-verified">
                             All structural, currency-precision, tax-rate, and
                             integer-cent reconciliation rules passed.
                           </td>
@@ -375,15 +350,20 @@ export function InvoiceValidatorSandbox({
                           <tr key={`${d.rule_id}-${idx}`}>
                             <td className="mono">{d.rule_id}</td>
                             <td>
-                              <span
-                                className={`badge ${
-                                  d.severity === "ERROR"
-                                    ? "badge--fail"
-                                    : "badge--quarantine"
-                                }`}
-                              >
-                                {d.severity}
-                              </span>
+                              {d.severity === "ERROR" ? (
+                                <span className="badge badge--fail">
+                                  {d.severity}
+                                </span>
+                              ) : (
+                                <span className="badge badge--quarantine">
+                                  <AlertTriangle
+                                    size={12}
+                                    strokeWidth={2}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{d.severity}</span>
+                                </span>
+                              )}
                             </td>
                             <td className="mono">{d.field_path}</td>
                             <td>{d.message}</td>
@@ -396,13 +376,7 @@ export function InvoiceValidatorSandbox({
               </div>
 
               <div>
-                <h3
-                  style={{
-                    margin: "0 0 8px",
-                    fontSize: "var(--text-sm)",
-                    fontWeight: 600,
-                  }}
-                >
+                <h3 className="subsection-heading">
                   Proposed Canonical Journal Lines (
                   {result.proposed_lines.length})
                 </h3>
@@ -426,10 +400,7 @@ export function InvoiceValidatorSandbox({
                     <tbody>
                       {result.proposed_lines.length === 0 ? (
                         <tr>
-                          <td
-                            colSpan={4}
-                            style={{ color: "var(--color-ink-secondary)" }}
-                          >
+                          <td colSpan={4} className="text-secondary">
                             No journal lines emitted for invalid payload.
                           </td>
                         </tr>
@@ -442,7 +413,7 @@ export function InvoiceValidatorSandbox({
                                 className={`badge ${
                                   line.direction === "DEBIT"
                                     ? "badge--inflight"
-                                    : "badge--pass"
+                                    : ""
                                 }`}
                               >
                                 {line.direction}
