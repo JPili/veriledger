@@ -1,0 +1,48 @@
+{
+  "customization_id": "urn:cen.eu:en16931:2017#compliant#urn:eu:vida:drr:1.0",
+  "profile_id": "urn:eu:vida:drr:billing:1.0",
+  "invoice_id": "VIDA-SYNTH-2026-0101",
+  "issue_date": "2026-12-15",
+  "currency": "EUR",
+  "supplier": {
+    "endpoint_id": "9930DE123456789",
+    "scheme_id": "9930",
+    "vat_id": "DE123456789",
+    "name": "Rhein Sandbox Compute GmbH"
+  },
+  "customer": {
+    "endpoint_id": "9957FR98765432101",
+    "scheme_id": "9957",
+    "vat_id": "FR98765432101",
+    "name": "Seine Audit Systems SAS"
+  },
+  "payment_means_code": "58",
+  "tax_total": {
+    "tax_amount": "0.00",
+    "subtotals": [
+      {
+        "taxable_amount": "2400.00",
+        "tax_amount": "0.00",
+        "category_code": "AE",
+        "percent": "0",
+        "exemption_reason_code": "VATEX-EU-AE"
+      }
+    ]
+  },
+  "monetary_total": {
+    "line_extension_amount": "2400.00",
+    "tax_exclusive_amount": "2400.00",
+    "tax_inclusive_amount": "2400.00",
+    "payable_amount": "2400.00"
+  },
+  "lines": [
+    {
+      "id": "1",
+      "quantity": "12",
+      "unit_price": "200.00",
+      "line_extension_amount": "2400.00",
+      "tax_category_code": "AE",
+      "tax_percent": "0"
+    }
+  ]
+}
