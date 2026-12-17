@@ -1,0 +1,401 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, FileCheck2, History, Link2 } from "lucide-react";
+import {
+  ApiClientError,
+  appendEntry,
+  fetchSnapshot,
+  resetTamper,
+  simulateTamper,
+  verifyChain,
+} from "@/lib/api";
+import type {
+  AccountBalance,
+  EntryLine,
+  FixtureSummary,
+  LedgerEntry,
+  OtelSpanRecord,
+  SimulateTamperResponse,
+  ValidateInvoiceResponse,
+  VerifyChainResponse,
+} from "@/lib/types";
+import { FooterNotice } from "@/components/FooterNotice";
+import { InvariantMatrix } from "@/components/InvariantMatrix";
+import { InvoiceValidatorSandbox } from "@/components/InvoiceValidatorSandbox";
+import { MerkleChainExplorer } from "@/components/MerkleChainExplorer";
+import { OperationalHeader } from "@/components/OperationalHeader";
+import { ReplayWorkbench } from "@/components/ReplayWorkbench";
+import { TraceWaterfall } from "@/components/TraceWaterfall";
+import { WarmingBanner } from "@/components/WarmingBanner";
+
+type TabId = "ledger" | "replay" | "validator" | "traces";
+
+export default function VeriLedgerExplorerPage() {
+  const [activeTab, setActiveTab] = useState<TabId>("ledger");
+  const [readiness, setReadiness] = useState<
+    "loading" | "warming_up" | "ready" | "error"
+  >("loading");
+  const [warmingPhase, setWarmingPhase] = useState("rehydrating");
+  const [initialWarmingMs, setInitialWarmingMs] = useState(1500);
+  const [countdownMs, setCountdownMs] = useState(1500);
+  const [retryAttempt, setRetryAttempt] = useState(0);
+
+  const [headSeq, setHeadSeq] = useState(0);
+  const [headHash, setHeadHash] = useState("0".repeat(64));
+  const [chainValid, setChainValid] = useState(true);
+  const [tamperActive, setTamperActive] = useState(false);
+
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [balances, setBalances] = useState<AccountBalance[]>([]);
+  const [recentTraces, setRecentTraces] = useState<OtelSpanRecord[]>([]);
+  const [fixtures, setFixtures] = useState<FixtureSummary[]>([]);
+
+  const [verifyResult, setVerifyResult] = useState<VerifyChainResponse | null>(
+    null
+  );
+  const [tamperResult, setTamperResult] =
+    useState<SimulateTamperResponse | null>(null);
+  const [lastValidation, setLastValidation] =
+    useState<ValidateInvoiceResponse | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (tickTimerRef.current) {
+      clearInterval(tickTimerRef.current);
+      tickTimerRef.current = null;
+    }
+  }, []);
+
+  const hydrateSnapshot = useCallback(
+    async (attempt = 0) => {
+      clearTimers();
+      try {
+        const res = await fetchSnapshot();
+        if (res.kind === "warming_up") {
+          const waitMs = Math.max(400, res.payload.retry_after_ms || 1500);
+          setReadiness("warming_up");
+          setWarmingPhase(res.payload.phase || "rehydrating");
+          setInitialWarmingMs(waitMs);
+          setCountdownMs(waitMs);
+          setRetryAttempt(attempt);
+
+          tickTimerRef.current = setInterval(() => {
+            setCountdownMs((prev) => Math.max(0, prev - 100));
+          }, 100);
+
+          retryTimerRef.current = setTimeout(() => {
+            void hydrateSnapshot(attempt + 1);
+          }, waitMs);
+          return;
+        }
+
+        const snap = res.payload;
+        setReadiness("ready");
+        setActionError(null);
+        setHeadSeq(snap.head_seq);
+        setHeadHash(snap.head_hash);
+        setChainValid(snap.chain_valid);
+        setTamperActive(snap.tamper_active);
+        setEntries(snap.entries || []);
+        setBalances(snap.balances || []);
+        setRecentTraces(snap.recent_traces || []);
+        setFixtures(snap.fixtures || []);
+
+        if (!snap.chain_valid || snap.tamper_active) {
+          try {
+            const v = await verifyChain();
+            setVerifyResult(v);
+          } catch {
+            // Keep snapshot tamper state if verify call races.
+          }
+        }
+      } catch (err) {
+        setReadiness("error");
+        setActionError(
+          err instanceof ApiClientError
+            ? `${err.code}: ${err.message}`
+            : err instanceof Error
+              ? err.message
+              : "Unable to reach VeriLedger API"
+        );
+      }
+    },
+    [clearTimers]
+  );
+
+  useEffect(() => {
+    void hydrateSnapshot(0);
+    return () => clearTimers();
+  }, [hydrateSnapshot, clearTimers]);
+
+  const handleVerifyChain = async () => {
+    setBusyAction("verify");
+    setActionError(null);
+    try {
+      const v = await verifyChain();
+      setVerifyResult(v);
+      setChainValid(v.valid);
+      setHeadSeq(v.head_seq);
+      setHeadHash(v.head_hash);
+      setActiveTab("ledger");
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? `${err.code}: ${err.message}`
+          : "Verification failed"
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSimulateTamper = async (seq?: number) => {
+    setBusyAction("tamper");
+    setActionError(null);
+    try {
+      const sim = await simulateTamper(seq);
+      setTamperResult(sim);
+      setTamperActive(true);
+      setChainValid(false);
+      const v = await verifyChain();
+      setVerifyResult(v);
+      await hydrateSnapshot(0);
+      setActiveTab("ledger");
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? `${err.code}: ${err.message}`
+          : "Tamper simulation failed"
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRestoreClean = async () => {
+    setBusyAction("restore");
+    setActionError(null);
+    try {
+      const v = await resetTamper();
+      setTamperResult(null);
+      setTamperActive(false);
+      setChainValid(v.valid);
+      setVerifyResult(v);
+      await hydrateSnapshot(0);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? `${err.code}: ${err.message}`
+          : "Restore failed"
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAppendEntry = async (input: {
+    idempotency_key: string;
+    source_service: string;
+    correlation_id: string;
+    lines: EntryLine[];
+  }) => {
+    setBusyAction("append");
+    setActionError(null);
+    try {
+      await appendEntry(input);
+      const v = await verifyChain();
+      setVerifyResult(v);
+      await hydrateSnapshot(0);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const maxOffset = useMemo(() => {
+    let max: number | null = null;
+    for (const entry of entries) {
+      if (
+        entry.kafka_offset !== null &&
+        entry.kafka_offset !== undefined &&
+        (max === null || entry.kafka_offset > max)
+      ) {
+        max = entry.kafka_offset;
+      }
+    }
+    return max;
+  }, [entries]);
+
+  const corruptedSeq =
+    verifyResult && !verifyResult.valid
+      ? verifyResult.corrupted_seq ?? tamperResult?.tampered_seq ?? null
+      : tamperResult?.tampered_seq ?? null;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}>
+      <OperationalHeader
+        readiness={readiness}
+        headSeq={headSeq}
+        headHash={headHash}
+        chainValid={chainValid}
+        tamperActive={tamperActive}
+        corruptedSeq={corruptedSeq}
+        busyAction={busyAction}
+        onVerifyChain={() => void handleVerifyChain()}
+        onSimulateTamper={() => void handleSimulateTamper()}
+        onRestoreClean={() => void handleRestoreClean()}
+        onRefresh={() => void hydrateSnapshot(0)}
+      />
+
+      <main id="main-workbench" className="workspace" style={{ flex: 1 }}>
+        {readiness === "warming_up" && (
+          <WarmingBanner
+            phase={warmingPhase}
+            countdownMs={countdownMs}
+            initialMs={initialWarmingMs}
+            retryAttempt={retryAttempt}
+            onRetryNow={() => void hydrateSnapshot(retryAttempt + 1)}
+          />
+        )}
+
+        {actionError && (
+          <div
+            className="inline-alert inline-alert--error"
+            role="alert"
+            data-testid="global-error-banner"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <InvariantMatrix
+          readiness={readiness}
+          headSeq={headSeq}
+          chainValid={chainValid}
+          tamperActive={tamperActive}
+          entries={entries}
+          verifyResult={verifyResult}
+          lastValidation={lastValidation}
+        />
+
+        <div
+          className="tab-bar"
+          role="tablist"
+          aria-label="VeriLedger workbench views"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-ledger"
+            aria-selected={activeTab === "ledger"}
+            className="tab-btn"
+            onClick={() => setActiveTab("ledger")}
+            data-testid="tab-ledger"
+          >
+            <Link2 size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Ledger &amp; Tamper</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-replay"
+            aria-selected={activeTab === "replay"}
+            className="tab-btn"
+            onClick={() => setActiveTab("replay")}
+            data-testid="tab-replay"
+          >
+            <History size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Point-in-Time Replay</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-validator"
+            aria-selected={activeTab === "validator"}
+            className="tab-btn"
+            onClick={() => setActiveTab("validator")}
+            data-testid="tab-validator"
+          >
+            <FileCheck2 size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Invoice Validator</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-traces"
+            aria-selected={activeTab === "traces"}
+            className="tab-btn"
+            onClick={() => setActiveTab("traces")}
+            data-testid="tab-traces"
+          >
+            <Activity size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Trace Waterfall</span>
+          </button>
+        </div>
+
+        {activeTab === "ledger" && (
+          <div role="tabpanel" aria-labelledby="tab-ledger">
+            <MerkleChainExplorer
+              loading={readiness === "loading"}
+              entries={entries}
+              balances={balances}
+              verifyResult={verifyResult}
+              tamperResult={tamperResult}
+              tamperActive={tamperActive}
+              busyAction={busyAction}
+              onSelectTamperSeq={(seq) => void handleSimulateTamper(seq)}
+              onRestoreClean={() => void handleRestoreClean()}
+              onVerifyChain={() => void handleVerifyChain()}
+              onAppendEntry={handleAppendEntry}
+            />
+          </div>
+        )}
+
+        {activeTab === "replay" && (
+          <div role="tabpanel" aria-labelledby="tab-replay">
+            <ReplayWorkbench headSeq={headSeq} maxOffset={maxOffset} />
+          </div>
+        )}
+
+        {activeTab === "validator" && (
+          <div role="tabpanel" aria-labelledby="tab-validator">
+            <InvoiceValidatorSandbox
+              initialFixtures={fixtures}
+              tamperActive={tamperActive}
+              onValidationResult={(res) => setLastValidation(res)}
+              onCommittedEntry={() => {
+                void hydrateSnapshot(0);
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === "traces" && (
+          <div role="tabpanel" aria-labelledby="tab-traces">
+            <TraceWaterfall initialSpans={recentTraces} />
+          </div>
+        )}
+      </main>
+
+      <FooterNotice />
+    </div>
+  );
+}

@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T01:30:00.000Z",
+  "title": "Design System: VeriLedger Explorer",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Steel Cobalt",
+        "canonical": "#1D4ED8",
+        "tonalRamp": ["#0A194D", "#122B7A", "#193BA6", "#1D4ED8", "#3B82F6", "#60A5FA", "#BFDBFE", "#EFF6FF"]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Deep Cobalt",
+        "canonical": "#1E40AF",
+        "tonalRamp": ["#0A1747", "#11256E", "#183391", "#1E40AF", "#3B6CE0", "#6B95F2", "#C7D8FC", "#EDF2FE"]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Cool Platinum",
+        "canonical": "#F4F5F7",
+        "tonalRamp": ["#1C2026", "#373E49", "#555F6E", "#778394", "#9DA7B5", "#C5CCD6", "#E2E6EC", "#F4F5F7"]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Calibration Paper",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#1A1D21", "#383D45", "#5A616C", "#7F8794", "#A4ABB6", "#C8CDD5", "#E5E8EC", "#FFFFFF"]
+      },
+      "instrument": {
+        "role": "neutral",
+        "displayName": "Instrument Gray",
+        "canonical": "#ECEFF3",
+        "tonalRamp": ["#191E26", "#323A47", "#4F5A6B", "#707C8F", "#95A0B2", "#BBC3CF", "#D7DCE4", "#ECEFF3"]
+      },
+      "obsidian": {
+        "role": "neutral",
+        "displayName": "Obsidian Rail",
+        "canonical": "#11161D",
+        "tonalRamp": ["#11161D", "#1A222D", "#2A3544", "#3E4C60", "#5C6D84", "#8494AA", "#B8C3D2", "#E6EBF1"]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Architectural Hairline",
+        "canonical": "#D5DBE3",
+        "tonalRamp": ["#1D232B", "#37404D", "#546070", "#748193", "#97A3B3", "#B8C2CF", "#D5DBE3", "#F0F3F6"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Deep Slate Ink",
+        "canonical": "#0F172A",
+        "tonalRamp": ["#0F172A", "#1E293B", "#334155", "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#F1F5F9"]
+      },
+      "verified-ink": {
+        "role": "semantic",
+        "displayName": "Verified Green",
+        "canonical": "#15803D",
+        "tonalRamp": ["#072E15", "#0C4B24", "#116631", "#15803D", "#22A452", "#52C57B", "#86EFAC", "#DCFCE7"]
+      },
+      "quarantine-ring": {
+        "role": "semantic",
+        "displayName": "Quarantine Amber",
+        "canonical": "#B45309",
+        "tonalRamp": ["#3D1B03", "#642D06", "#8C4008", "#B45309", "#D97706", "#F59E0B", "#FCD34D", "#FFFBEB"]
+      },
+      "rejected-ink": {
+        "role": "semantic",
+        "displayName": "Fail-Closed Crimson",
+        "canonical": "#B91C1C",
+        "tonalRamp": ["#3E0808", "#670E0E", "#901515", "#B91C1C", "#DC2626", "#EF4444", "#FCA5A5", "#FEE2E2"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Panel Headline", "purpose": "Sheet panel headers and section titles." },
+      "body": { "displayName": "Body Sans", "purpose": "Descriptions, table rows, alerts, and primary UI controls." },
+      "label": { "displayName": "Control Label", "purpose": "Table column headings, form labels, and compact controls." },
+      "mono": { "displayName": "Telemetry Monospace", "purpose": "SHA-256 hashes, nanosecond timestamps, integer cents, diagnostics, and trace IDs." }
+    },
+    "shadows": [
+      { "name": "quarantine-ring", "value": "0 0 0 2px #B45309", "purpose": "High-visibility amber ring on pending/warming triage badges." },
+      { "name": "subtle-control", "value": "0 1px 2px rgba(15, 23, 42, 0.05)", "purpose": "Minimal lift reserved for active surface controls when elevated." }
+    ],
+    "motion": [
+      { "name": "control-transition", "value": "150ms ease", "purpose": "Crisp background and border feedback on hover, focus, and tab switches; reduced to 0.001ms under prefers-reduced-motion." },
+      { "name": "warmup-bar-step", "value": "200ms ease", "purpose": "Smooth progress fill updates during 202 warming_up /api/snapshot polling." }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "1120px" },
+      { "name": "mobile", "value": "768px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary verification and ledger commit action.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Verify Genesis-to-Head</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--color-primary, #1D4ED8); background-color: var(--color-primary, #1D4ED8); color: #FFFFFF; font-family: var(--font-sans, Inter, sans-serif); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-primary:hover { background-color: var(--color-primary-hover, #1E40AF); border-color: var(--color-primary-hover, #1E40AF); } .ds-btn-primary:focus-visible { outline: 2px solid var(--color-primary, #1D4ED8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Neutral sheet action button for trace fetch and inspection.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Fetch Full Trace</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--color-hairline-strong, #B8C2CF); background-color: var(--color-surface, #FFFFFF); color: var(--color-ink-primary, #0F172A); font-family: var(--font-sans, Inter, sans-serif); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-secondary:hover { background-color: var(--color-instrument, #ECEFF3); border-color: var(--color-ink-secondary, #475569); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--color-primary, #1D4ED8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Quarantine State Badge",
+      "kind": "chip",
+      "refersTo": "badge-quarantine",
+      "description": "High-visibility amber ring badge for 202 warming_up or pending outbox status.",
+      "html": "<span class=\"ds-badge-quarantine\">202 WARMING UP</span>",
+      "css": ".ds-badge-quarantine { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--color-quarantine-ring, #B45309); background-color: var(--color-quarantine-bg, #FFFBEB); color: var(--color-quarantine-ink, #92400E); box-shadow: 0 0 0 2px var(--color-quarantine-ring, #B45309); font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; white-space: nowrap; }"
+    },
+    {
+      "name": "Telemetry Sheet Panel",
+      "kind": "card",
+      "refersTo": "sheet-panel",
+      "description": "Primary architectural container with instrument header and 1px hairline framing.",
+      "html": "<section class=\"ds-sheet-panel\"><div class=\"ds-sheet-header\"><h2 class=\"ds-sheet-title\">Merkle Hash-Chain Explorer</h2></div><div class=\"ds-sheet-body\">SHA-256 chain integrity proofs</div></section>",
+      "css": ".ds-sheet-panel { background-color: var(--color-surface, #FFFFFF); border: 1px solid var(--color-hairline, #D5DBE3); border-radius: var(--radius-md, 6px); overflow: hidden; } .ds-sheet-header { padding: 12px 16px; background-color: var(--color-instrument, #ECEFF3); border-bottom: 1px solid var(--color-hairline, #D5DBE3); } .ds-sheet-title { margin: 0; font-family: var(--font-sans, Inter, sans-serif); font-size: 1rem; font-weight: 600; color: var(--color-ink-primary, #0F172A); } .ds-sheet-body { padding: 16px; font-family: var(--font-sans, Inter, sans-serif); font-size: 0.875rem; color: var(--color-ink-secondary, #475569); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Flight-Test Telemetry Reduction Sheet",
+    "overview": "VeriLedger Explorer shares its calibrated daylight telemetry reduction-sheet visual system with sibling service ActGuard: cool-platinum paper ground, crisp architectural hairlines, tabular monospace timestamps and hashes, and strict semantic state inks reserved exclusively for cryptographic, double-entry, and compliance verdicts.",
+    "keyCharacteristics": [
+      "High-legibility daylight engineering ground (#F4F5F7) paired with a single dark obsidian control rail (#11161D) for global readiness, integrity status, and quick verification actions.",
+      "Architectural 1px hairline divisions (#D5DBE3) separating flush invariant cells, Merkle hash-chain rows, diagnostic tables, and span timelines with zero nested cards.",
+      "Self-hosted @fontsource/inter and @fontsource/jetbrains-mono ensuring zero external network requests.",
+      "Semantic state inks strictly scoped to boundary verdicts (CHAIN INTACT / PASS, 202 WARMING UP / PENDING quarantine ring, TAMPER AT SEQ #N / FAIL)."
+    ],
+    "rules": [
+      { "name": "The Verdict-Only Chroma Rule", "body": "Semantic green, amber, and crimson inks appear exclusively on state badges, 202 warm-up strips, tampered corrupted_seq rows, inline error/success alerts, and error trace spans, never as decorative card borders or background illustrations.", "section": "colors" },
+      { "name": "The Obsidian Isolation Rule", "body": "Dark surface tokens (obsidian, obsidian-elevated, obsidian-border) belong solely to the top global control bar so evaluators immediately distinguish global sandbox context from telemetry data sheets.", "section": "colors" },
+      { "name": "The Zero-Kicker Rule", "body": "Headings stand on their own without uppercase eyebrow labels or numbered section tags above them.", "section": "typography" },
+      { "name": "The Tabular Numerals Rule", "body": "Every timestamp, duration, integer-cent amount, seq, kafka_offset, and seq_id renders with font-variant-numeric: tabular-nums so columns align vertically during live updates.", "section": "typography" },
+      { "name": "The Flat-By-Default Rule", "body": "Sheet panels and table cells carry zero ambient blur shadows at rest; separation comes strictly from 1px architectural hairlines.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do self-host Inter and JetBrains Mono via @fontsource so the static export emits zero external font requests.",
+      "Do parse and format start_time_ns and duration_ns exclusively with BigInt so 64-bit nanosecond epoch timestamps retain full precision.",
+      "Do format every financial amount from exact integer cents (i64) without floating-point arithmetic.",
+      "Do handle 202 Accepted { status: \"warming_up\", retry_after_ms } gracefully via the role=\"status\" progress strip without uncaught errors.",
+      "Do preserve instant state transitions under @media (prefers-reduced-motion: reduce)."
+    ],
+    "donts": [
+      "Don't render kickers/eyebrows above headings, hero-metric stat cards, or nested cards inside sheet panels.",
+      "Don't use one-sided border-left accent bars on rounded alert boxes; always frame inline alerts with a full 4-sided 1px border.",
+      "Don't use emoji or raw Unicode glyphs in place of lucide-react icons, or leak hiring/resume framing, real PII, or OPSEC strings anywhere in the UI."
+    ]
+  }
+}
