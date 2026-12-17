@@ -1,0 +1,223 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  verify:
+    name: Rust, Integration (PG + Redpanda), Web, Edge & Playwright E2E
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: veriledger
+          POSTGRES_PASSWORD: veriledger_ci_password
+          POSTGRES_DB: veriledger
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U veriledger -d veriledger"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+      redpanda:
+        image: redpandadata/redpanda:latest
+        ports:
+          - 9092:9092
+          - 18081:8081
+        options: >-
+          --health-cmd "rpk cluster health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 10s
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (fmt + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Rust format check
+        run: cargo fmt --check
+
+      - name: Rust Clippy lint gate
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Rust unit, proptest (>=10k), and in-memory integration tests
+        run: cargo test --all-targets
+
+      - name: Live PostgreSQL triggers & Redpanda re-hydrator integration tests
+        env:
+          DATABASE_URL: postgres://veriledger:veriledger_ci_password@127.0.0.1:5432/veriledger
+          KAFKA_BROKERS: 127.0.0.1:9092
+          KAFKA_TOPIC: veriledger.audit.v1
+          SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
+        run: cargo test --all-targets -- --ignored
+
+      - name: Web TypeScript check & static export build
+        working-directory: web
+        run: |
+          npm ci
+          npx tsc --noEmit --strict
+          npm run build
+
+      - name: Edge Worker TypeScript check
+        working-directory: edge
+        run: |
+          npm ci
+          npx tsc --noEmit --strict
+
+      - name: Build veriledger binary & install Playwright Chromium
+        run: |
+          cargo build --bin veriledger
+          cd web && npx playwright install chromium --with-deps
+
+      - name: Run Playwright E2E against live Rust API + static UI (PG + Redpanda)
+        env:
+          HTTP_ADDR: 127.0.0.1:8081
+          GRPC_ADDR: 127.0.0.1:50051
+          DATABASE_URL: postgres://veriledger:veriledger_ci_password@127.0.0.1:5432/veriledger
+          KAFKA_BROKERS: 127.0.0.1:9092
+          KAFKA_TOPIC: veriledger.audit.v1
+          SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
+          ALLOWED_ORIGINS: http://127.0.0.1:8081,http://localhost:8081
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:8081
+          RUST_LOG: info
+        run: |
+          set -euo pipefail
+          STATIC_DIR="$PWD/web/out" ./target/debug/veriledger >veriledger-e2e.log 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill -TERM "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8081/healthz >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          curl -sf http://127.0.0.1:8081/healthz
+          cd web && npx playwright test
+
+      - name: Upload E2E logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriledger-e2e-logs
+          path: veriledger-e2e.log
+
+  security:
+    name: Security Audits (cargo-audit + gitleaks)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Run cargo-audit
+        run: cargo audit
+
+      - name: Run gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docker:
+    name: Distroless Image Build, Trivy Scan & GHCR Push
+    runs-on: ubuntu-latest
+    needs: [verify, security]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build local Docker image for Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          tags: veriledger:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy vulnerability scan (fail on HIGH,CRITICAL)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          image-ref: veriledger:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+      - name: Push multi-stage distroless image to GHCR (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
