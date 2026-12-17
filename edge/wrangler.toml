@@ -1,0 +1,26 @@
+name = "veriledger-edge"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "../web/out"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "single-page-application"
+
+[[ratelimits]]
+name = "SANDBOX_WRITE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }
+
+[[durable_objects.bindings]]
+name = "GLOBAL_GATE"
+class_name = "GlobalGateDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GlobalGateDO"]
+
+[vars]
+DAILY_WRITE_QUOTA = "500"
+ORIGIN_API_URL = "http://127.0.0.1:8081"
