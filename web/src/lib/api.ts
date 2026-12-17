@@ -55,9 +55,18 @@ export function createTraceparent(): string {
   return `00-${randomHex(16)}-${randomHex(8)}-01`;
 }
 
+function parseJsonPreservingBigInts(text: string): unknown {
+  const safeText = text.replace(
+    /("(?:start_time_ns|duration_ns)"\s*:\s*)(-?\d{16,})(?=\s*[,}])/g,
+    '$1"$2"'
+  );
+  return JSON.parse(safeText);
+}
+
 async function requestJson<T>(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  options: { allowWarmingUp?: boolean } = {}
 ): Promise<{ status: number; data: T; traceId: string }> {
   const headers = new Headers(init.headers);
   const traceparent = createTraceparent();
@@ -79,22 +88,36 @@ async function requestJson<T>(
   let parsed: unknown = null;
   if (text.length > 0) {
     try {
-      parsed = JSON.parse(text);
+      parsed = parseJsonPreservingBigInts(text);
     } catch {
       parsed = null;
     }
   }
 
-  if (response.status === 202) {
-    return {
-      status: 202,
-      data: (parsed ?? {
-        status: "warming_up",
-        ready: false,
-        retry_after_ms: 1500,
-      }) as T,
-      traceId,
-    };
+  const isWarmingPayload =
+    Boolean(parsed) &&
+    typeof parsed === "object" &&
+    "status" in (parsed as Record<string, unknown>) &&
+    (parsed as { status?: string }).status === "warming_up";
+
+  if (response.status === 202 || isWarmingPayload) {
+    if (options.allowWarmingUp) {
+      return {
+        status: 202,
+        data: (parsed ?? {
+          status: "warming_up",
+          ready: false,
+          retry_after_ms: 1500,
+        }) as T,
+        traceId,
+      };
+    }
+    throw new ApiClientError(
+      202,
+      "WARMING_UP",
+      "Origin service is warming up; retry shortly.",
+      traceId
+    );
   }
 
   if (!response.ok) {
@@ -121,7 +144,9 @@ export type SnapshotResult =
 
 export async function fetchSnapshot(): Promise<SnapshotResult> {
   const res = await requestJson<SnapshotReadyResponse | WarmingUpResponse>(
-    "/api/snapshot"
+    "/api/snapshot",
+    {},
+    { allowWarmingUp: true }
   );
   if (
     res.status === 202 ||

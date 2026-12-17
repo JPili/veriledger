@@ -31,6 +31,8 @@ import { WarmingBanner } from "@/components/WarmingBanner";
 
 type TabId = "ledger" | "replay" | "validator" | "traces";
 
+const TAB_ORDER: readonly TabId[] = ["ledger", "replay", "validator", "traces"];
+
 export default function VeriLedgerExplorerPage() {
   const [activeTab, setActiveTab] = useState<TabId>("ledger");
   const [readiness, setReadiness] = useState<
@@ -63,6 +65,29 @@ export default function VeriLedgerExplorerPage() {
 
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
+
+  const handleTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number
+  ) => {
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIdx = (idx + 1) % TAB_ORDER.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = TAB_ORDER.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextTab = TAB_ORDER[nextIdx];
+      setActiveTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    }
+  };
 
   const clearTimers = useCallback(() => {
     if (retryTimerRef.current) {
@@ -299,12 +324,17 @@ export default function VeriLedgerExplorerPage() {
           aria-label="VeriLedger workbench views"
         >
           <button
+            ref={(el) => {
+              tabRefs.current.ledger = el;
+            }}
             type="button"
             role="tab"
             id="tab-ledger"
             aria-selected={activeTab === "ledger"}
+            tabIndex={activeTab === "ledger" ? 0 : -1}
             className="tab-btn"
             onClick={() => setActiveTab("ledger")}
+            onKeyDown={(e) => handleTabKeyDown(e, 0)}
             data-testid="tab-ledger"
           >
             <Link2 size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -312,12 +342,17 @@ export default function VeriLedgerExplorerPage() {
           </button>
 
           <button
+            ref={(el) => {
+              tabRefs.current.replay = el;
+            }}
             type="button"
             role="tab"
             id="tab-replay"
             aria-selected={activeTab === "replay"}
+            tabIndex={activeTab === "replay" ? 0 : -1}
             className="tab-btn"
             onClick={() => setActiveTab("replay")}
+            onKeyDown={(e) => handleTabKeyDown(e, 1)}
             data-testid="tab-replay"
           >
             <History size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -325,12 +360,17 @@ export default function VeriLedgerExplorerPage() {
           </button>
 
           <button
+            ref={(el) => {
+              tabRefs.current.validator = el;
+            }}
             type="button"
             role="tab"
             id="tab-validator"
             aria-selected={activeTab === "validator"}
+            tabIndex={activeTab === "validator" ? 0 : -1}
             className="tab-btn"
             onClick={() => setActiveTab("validator")}
+            onKeyDown={(e) => handleTabKeyDown(e, 2)}
             data-testid="tab-validator"
           >
             <FileCheck2 size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -338,12 +378,17 @@ export default function VeriLedgerExplorerPage() {
           </button>
 
           <button
+            ref={(el) => {
+              tabRefs.current.traces = el;
+            }}
             type="button"
             role="tab"
             id="tab-traces"
             aria-selected={activeTab === "traces"}
+            tabIndex={activeTab === "traces" ? 0 : -1}
             className="tab-btn"
             onClick={() => setActiveTab("traces")}
+            onKeyDown={(e) => handleTabKeyDown(e, 3)}
             data-testid="tab-traces"
           >
             <Activity size={15} strokeWidth={1.75} aria-hidden="true" />

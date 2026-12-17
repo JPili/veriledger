@@ -430,13 +430,16 @@ export function MerkleChainExplorer({
 
               <div style={{ display: "grid", gap: "8px", marginBottom: "12px" }}>
                 {lines.map((line, idx) => (
-                  <div
-                    key={idx}
-                    className="append-line-grid"
-                  >
+                  <div key={idx} className="append-line-grid">
                     <div>
-                      <label className="field-label">Account Code</label>
+                      <label
+                        className="field-label"
+                        htmlFor={`line-account-${idx}`}
+                      >
+                        Account Code
+                      </label>
                       <input
+                        id={`line-account-${idx}`}
                         className="field-input field-input-mono"
                         value={line.account_code}
                         onChange={(e) => {
@@ -451,8 +454,14 @@ export function MerkleChainExplorer({
                       />
                     </div>
                     <div>
-                      <label className="field-label">Direction</label>
+                      <label
+                        className="field-label"
+                        htmlFor={`line-dir-${idx}`}
+                      >
+                        Direction
+                      </label>
                       <select
+                        id={`line-dir-${idx}`}
                         className="field-select field-select-mono"
                         value={line.direction}
                         onChange={(e) => {
@@ -469,8 +478,14 @@ export function MerkleChainExplorer({
                       </select>
                     </div>
                     <div>
-                      <label className="field-label">Minor Units</label>
+                      <label
+                        className="field-label"
+                        htmlFor={`line-amount-${idx}`}
+                      >
+                        Minor Units
+                      </label>
                       <input
+                        id={`line-amount-${idx}`}
                         className="field-input field-input-mono"
                         type="number"
                         min={1}
@@ -488,8 +503,14 @@ export function MerkleChainExplorer({
                       />
                     </div>
                     <div>
-                      <label className="field-label">CCY</label>
+                      <label
+                        className="field-label"
+                        htmlFor={`line-ccy-${idx}`}
+                      >
+                        CCY
+                      </label>
                       <input
+                        id={`line-ccy-${idx}`}
                         className="field-input field-input-mono"
                         maxLength={3}
                         value={line.currency}
@@ -612,77 +633,82 @@ export function MerkleChainExplorer({
                   entry.kafka_offset === undefined;
 
                 return (
-                  <li
-                    key={entry.seq}
-                    className="chain-row"
-                    data-selected={isSelected ? "true" : "false"}
-                    data-corrupted={isCorrupted ? "true" : "false"}
-                    data-pending={
-                      !isCorrupted && isPendingKafka ? "true" : "false"
-                    }
-                    onClick={() => setSelectedSeq(entry.seq)}
-                    data-testid={`chain-row-${entry.seq}`}
-                  >
-                    <div className="chain-rail-cell" aria-hidden="true">
-                      <span className="chain-rail-line" />
-                      <span className="chain-node" />
-                    </div>
-                    <div className="chain-content">
-                      <div className="chain-top">
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <strong
-                            className="mono"
-                            style={{ fontSize: "var(--text-sm)" }}
+                  <li key={entry.seq}>
+                    <button
+                      type="button"
+                      className="chain-row-btn"
+                      aria-pressed={isSelected}
+                      data-selected={isSelected ? "true" : "false"}
+                      data-corrupted={isCorrupted ? "true" : "false"}
+                      data-pending={
+                        !isCorrupted && isPendingKafka ? "true" : "false"
+                      }
+                      onClick={() => setSelectedSeq(entry.seq)}
+                      data-testid={`chain-row-${entry.seq}`}
+                    >
+                      <div className="chain-rail-cell" aria-hidden="true">
+                        <span className="chain-rail-line" />
+                        <span className="chain-node" />
+                      </div>
+                      <div className="chain-content">
+                        <div className="chain-top">
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                              flexWrap: "wrap",
+                            }}
                           >
-                            seq #{entry.seq}
-                          </strong>
-                          <span className="badge">{entry.source_service}</span>
-                          {isCorrupted ? (
-                            <span className="badge badge--fail">
-                              TAMPER DETECTED
-                            </span>
-                          ) : isPendingKafka ? (
-                            <span className="badge badge--quarantine">
-                              OUTBOX PENDING
-                            </span>
-                          ) : (
-                            <span className="badge badge--pass">VERIFIED</span>
-                          )}
+                            <strong
+                              className="mono"
+                              style={{ fontSize: "var(--text-sm)" }}
+                            >
+                              seq #{entry.seq}
+                            </strong>
+                            <span className="badge">{entry.source_service}</span>
+                            {isCorrupted ? (
+                              <span className="badge badge--fail">
+                                TAMPER DETECTED
+                              </span>
+                            ) : isPendingKafka ? (
+                              <span className="badge badge--quarantine">
+                                OUTBOX PENDING
+                              </span>
+                            ) : (
+                              <span className="badge badge--pass">
+                                VERIFIED
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: "var(--text-xs)",
+                              color: "var(--color-ink-secondary)",
+                            }}
+                          >
+                            {formatUtcTimestamp(entry.timestamp_utc)}
+                          </span>
                         </div>
-                        <span
-                          className="mono"
-                          style={{
-                            fontSize: "var(--text-xs)",
-                            color: "var(--color-ink-secondary)",
-                          }}
-                        >
-                          {formatUtcTimestamp(entry.timestamp_utc)}
-                        </span>
-                      </div>
 
-                      <div className="chain-meta mono">
-                        <span>
-                          prev: {truncateHash(entry.prev_hash, 8, 6)}
-                        </span>
-                        <span>
-                          hash: {truncateHash(entry.entry_hash, 10, 8)}
-                        </span>
-                        <span>
-                          kafka:{" "}
-                          {isPendingKafka
-                            ? "pending"
-                            : `offset ${entry.kafka_offset}`}
-                        </span>
-                        <span>{entry.lines.length} lines</span>
+                        <div className="chain-meta mono">
+                          <span>
+                            prev: {truncateHash(entry.prev_hash, 8, 6)}
+                          </span>
+                          <span>
+                            hash: {truncateHash(entry.entry_hash, 10, 8)}
+                          </span>
+                          <span>
+                            kafka:{" "}
+                            {isPendingKafka
+                              ? "pending"
+                              : `offset ${entry.kafka_offset}`}
+                          </span>
+                          <span>{entry.lines.length} lines</span>
+                        </div>
                       </div>
-                    </div>
+                    </button>
                   </li>
                 );
               })}

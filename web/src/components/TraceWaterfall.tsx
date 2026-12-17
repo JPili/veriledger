@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { GitBranch, RefreshCw, ShieldAlert } from "lucide-react";
-import { fetchTraces } from "@/lib/api";
+import { ApiClientError, fetchTraces } from "@/lib/api";
 import { formatDurationFromNs, parseNsBigInt } from "@/lib/format";
 import type { OtelSpanRecord } from "@/lib/types";
 
@@ -27,12 +27,11 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const [loadingTrace, setLoadingTrace] = useState(false);
+  const [traceError, setTraceError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialSpans.length > 0 && spans.length === 0) {
-      setSpans(initialSpans);
-    }
-  }, [initialSpans, spans.length]);
+    setSpans(initialSpans);
+  }, [initialSpans]);
 
   const traceIds = useMemo(() => {
     const seen = new Set<string>();
@@ -95,11 +94,16 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
 
   const handleRefresh = async () => {
     setLoadingTrace(true);
+    setTraceError(null);
     try {
       const fresh = await fetchTraces(100);
       setSpans(fresh);
-    } catch {
-      // Preserve prior buffered spans on transient error.
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setTraceError(`${err.code}: ${err.message}`);
+      } else {
+        setTraceError("Unable to fetch traces from origin.");
+      }
     } finally {
       setLoadingTrace(false);
     }
@@ -169,6 +173,16 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
           </button>
         </div>
       </div>
+
+      {traceError && (
+        <div
+          className="inline-alert inline-alert--warn"
+          role="alert"
+          style={{ margin: "12px 16px 0" }}
+        >
+          <span>{traceError}</span>
+        </div>
+      )}
 
       {traceSpans.length === 0 ? (
         <div
