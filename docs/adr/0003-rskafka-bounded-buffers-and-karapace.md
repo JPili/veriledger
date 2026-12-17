@@ -7,7 +7,7 @@
 
 VeriLedger targets single-container sandbox deployments with strict build and memory constraints:
 
-- Minimal Linux build hosts and distroless runtime images (`gcr.io/distroless/cc-debian12:nonroot`) without `cmake`, `librdkafka`, `libssl` runtime packages, or system `protoc`.
+- Minimal Linux build hosts and static distroless runtime images (`gcr.io/distroless/static:nonroot` via static `x86_64-unknown-linux-musl`) without `cmake`, `librdkafka`, `libssl` runtime packages, or system `protoc`.
 - A peak RSS ceiling of `<= 45 MB` under concurrent append, chain-verification, and invoice-validation bursts (`tests/rehydrator_and_rss.rs`), paired with Tokio `worker_threads(2)` and PostgreSQL `max_connections(5)`.
 
 Using `rdkafka` pulls in `rdkafka-sys` (requiring `cmake`, C/C++ toolchains, and native background queues/threads), while unbounded async channels or unpaginated verification queries risk memory spikes under load.
