@@ -1,0 +1,373 @@
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tonic::{Code, Request as TonicRequest};
+use tower::ServiceExt;
+
+use veriledger::grpc::LedgerGrpcService;
+use veriledger::grpc::proto::ledger_service_server::LedgerService;
+use veriledger::grpc::proto::{
+    AppendEntryRequest, Direction as ProtoDirection, EntryLine as ProtoEntryLine, HealthRequest,
+    VerifyChainRequest,
+};
+use veriledger::kafka::karapace::KarapaceClient;
+use veriledger::kafka::{EventStream, MockKafkaBroker};
+use veriledger::rest::build_router;
+use veriledger::storage::LedgerStore;
+use veriledger::storage::memory::InMemoryStore;
+use veriledger::telemetry::TelemetryHub;
+use veriledger::telemetry::otlp_http::build_otlp_payload;
+use veriledger::{AppReadiness, AppState};
+
+fn make_test_state() -> (Arc<AppState>, Arc<MockKafkaBroker>, watch::Sender<bool>) {
+    let store: Arc<dyn LedgerStore> = Arc::new(InMemoryStore::new());
+    let broker = Arc::new(MockKafkaBroker::new());
+    let broker_trait: Arc<dyn EventStream> = broker.clone();
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (telemetry, _handle) = TelemetryHub::spawn(
+        Arc::clone(&store),
+        "veriledger-test".to_string(),
+        None,
+        None,
+        shutdown_rx,
+    );
+
+    let state = AppState::new_in_memory(
+        store,
+        broker_trait,
+        karapace,
+        telemetry,
+        "veriledger.audit.v1".to_string(),
+    );
+    (state, broker, shutdown_tx)
+}
+
+async fn body_json(resp: axum::response::Response) -> Value {
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .expect("collect body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("json body")
+}
+
+#[tokio::test]
+async fn warming_up_returns_202_no_store_and_ready_returns_200_cached() {
+    let (state, _broker, shutdown_tx) = make_test_state();
+    {
+        let mut r = state.readiness.write().await;
+        *r = AppReadiness::WarmingUp {
+            phase: "rehydrating".to_string(),
+        };
+    }
+
+    let app = build_router(Arc::clone(&state), &[], None);
+
+    let health_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        health_resp.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let hb = body_json(health_resp).await;
+    assert_eq!(hb["status"], "warming_up");
+    assert_eq!(hb["ready"], false);
+
+    let snap_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/snapshot")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(snap_resp.status(), StatusCode::ACCEPTED);
+
+    {
+        let mut r = state.readiness.write().await;
+        *r = AppReadiness::Ready;
+    }
+
+    let ready_snap = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/snapshot")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready_snap.status(), StatusCode::OK);
+    assert_eq!(
+        ready_snap.headers().get(header::CACHE_CONTROL).unwrap(),
+        "public, max-age=5, stale-while-revalidate=30"
+    );
+    let sb = body_json(ready_snap).await;
+    assert_eq!(sb["status"], "ready");
+    assert_eq!(sb["fixtures"].as_array().unwrap().len(), 6);
+
+    let _ = shutdown_tx.send(true);
+}
+
+#[tokio::test]
+async fn rest_append_tamper_lock_reset_replay_and_redaction_flow() {
+    let (state, _broker, shutdown_tx) = make_test_state();
+    let app = build_router(Arc::clone(&state), &[], None);
+
+    // Tamper on empty ledger -> 409 Conflict
+    let empty_tamper = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/simulate-tamper")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(empty_tamper.status(), StatusCode::CONFLICT);
+
+    // Unbalanced entry -> 422
+    let unbalanced = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/entries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "idempotency_key": "bad-1",
+                        "source_service": "test",
+                        "correlation_id": "c-bad",
+                        "lines": [
+                            { "account_code": "1000", "direction": "DEBIT", "amount_cents": 500, "currency": "EUR" },
+                            { "account_code": "4000", "direction": "CREDIT", "amount_cents": 400, "currency": "EUR" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unbalanced.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Valid append with sensitive headers + traceparent -> 201 Created
+    let incoming_tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let created = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/entries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("traceparent", incoming_tp)
+                .header("authorization", "Bearer super-secret-token")
+                .header("x-origin-secret", "origin-123")
+                .header("cookie", "session=abc")
+                .body(Body::from(
+                    json!({
+                        "idempotency_key": "ok-1",
+                        "source_service": "billing",
+                        "correlation_id": "corr-1",
+                        "lines": [
+                            { "account_code": "1000:Cash", "direction": "DEBIT", "amount_cents": 2500, "currency": "EUR" },
+                            { "account_code": "4000:Revenue", "direction": "CREDIT", "amount_cents": 2500, "currency": "EUR" }
+                        ],
+                        "metadata": { "z": 1, "a": 2 }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let resp_tp = created
+        .headers()
+        .get("traceparent")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(resp_tp.starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-"));
+
+    // Flush outbox so kafka_offset=0 is recorded
+    let flushed = state.outbox_relay.flush_once().await.unwrap();
+    assert_eq!(flushed, 1);
+
+    // Replay by offset=0..=0 succeeds
+    let replay_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/replay?from_offset=0&to_offset=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_ok.status(), StatusCode::OK);
+    let rj = body_json(replay_ok).await;
+    assert_eq!(rj["entry_count"], 1);
+    assert_eq!(rj["total_debits_by_currency"]["EUR"], 2500);
+
+    // Missing offset -> 404 Not Found
+    let replay_missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/replay?from_offset=99&to_offset=100")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_missing.status(), StatusCode::NOT_FOUND);
+
+    // Simulate tamper -> verify fails at seq 1 -> new writes return 409 Conflict
+    let tampered = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/simulate-tamper")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tampered.status(), StatusCode::OK);
+
+    let verified_bad = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/verify")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let vb = body_json(verified_bad).await;
+    assert_eq!(vb["valid"], false);
+    assert_eq!(vb["corrupted_seq"], 1);
+
+    let blocked_write = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/entries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "idempotency_key": "ok-2",
+                        "source_service": "billing",
+                        "correlation_id": "corr-2",
+                        "lines": [
+                            { "account_code": "1000:Cash", "direction": "DEBIT", "amount_cents": 100, "currency": "EUR" },
+                            { "account_code": "4000:Revenue", "direction": "CREDIT", "amount_cents": 100, "currency": "EUR" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked_write.status(), StatusCode::CONFLICT);
+
+    // gRPC AppendEntry also returns FAILED_PRECONDITION while tamper_active
+    let grpc = LedgerGrpcService::new(Arc::clone(&state));
+    let grpc_err = grpc
+        .append_entry(TonicRequest::new(AppendEntryRequest {
+            idempotency_key: "grpc-blocked".to_string(),
+            source_service: "actguard".to_string(),
+            correlation_id: "c".to_string(),
+            lines: vec![
+                ProtoEntryLine {
+                    account_code: "1000".to_string(),
+                    direction: ProtoDirection::Debit as i32,
+                    amount_cents: 100,
+                    currency: "EUR".to_string(),
+                },
+                ProtoEntryLine {
+                    account_code: "4000".to_string(),
+                    direction: ProtoDirection::Credit as i32,
+                    amount_cents: 100,
+                    currency: "EUR".to_string(),
+                },
+            ],
+            metadata_json: "{}".to_string(),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(grpc_err.code(), Code::FailedPrecondition);
+
+    // Reset tamper -> chain valid again
+    let reset_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/simulate-tamper/reset")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reset_resp.status(), StatusCode::OK);
+    let rj = body_json(reset_resp).await;
+    assert_eq!(rj["valid"], true);
+
+    // gRPC Health + VerifyChain succeed
+    let health = grpc
+        .health(TonicRequest::new(HealthRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(health.ready);
+    assert_eq!(health.head_seq, 1);
+
+    let v_grpc = grpc
+        .verify_chain(TonicRequest::new(VerifyChainRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(v_grpc.valid);
+
+    // Allow telemetry worker to flush and confirm sensitive headers redacted
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let _ = shutdown_tx.send(true);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let spans = state.store.list_traces(50).await.unwrap();
+    assert!(!spans.is_empty());
+    let serialized = serde_json::to_string(&spans).unwrap();
+    assert!(!serialized.contains("super-secret-token"));
+    assert!(!serialized.contains("origin-123"));
+    assert!(!serialized.contains("session=abc"));
+    assert!(serialized.contains("[REDACTED]"));
+
+    let otlp_json = build_otlp_payload("veriledger", &spans).to_string();
+    assert!(!otlp_json.contains("super-secret-token"));
+}

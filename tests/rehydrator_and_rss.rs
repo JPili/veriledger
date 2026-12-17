@@ -1,0 +1,214 @@
+use std::sync::Arc;
+
+use serde_json::json;
+
+use veriledger::domain::AppendEntryInput;
+use veriledger::domain::accounting::{Direction, EntryLine};
+use veriledger::kafka::MockKafkaBroker;
+use veriledger::kafka::karapace::{KarapaceClient, decode_wire_value};
+use veriledger::kafka::producer::OutboxRelay;
+use veriledger::kafka::rehydrator::rehydrate_tail_if_empty;
+use veriledger::storage::LedgerStore;
+use veriledger::storage::memory::InMemoryStore;
+use veriledger::validator::{
+    InvoiceFormat, InvoiceProfile, builtin_fixtures, validate_invoice_payload,
+};
+
+fn read_vm_rss_kb() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kb_str = rest.split_whitespace().next()?;
+            return kb_str.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+fn sample_entry(seq_hint: u64) -> AppendEntryInput {
+    AppendEntryInput {
+        idempotency_key: format!("rehydrate-key-{seq_hint}"),
+        source_service: "rehydrator-test".to_string(),
+        correlation_id: format!("corr-{seq_hint}"),
+        lines: vec![
+            EntryLine {
+                account_code: "1000:Cash".to_string(),
+                direction: Direction::Debit,
+                amount_cents: 1_000,
+                currency: "EUR".to_string(),
+            },
+            EntryLine {
+                account_code: "4000:Revenue".to_string(),
+                direction: Direction::Credit,
+                amount_cents: 1_000,
+                currency: "EUR".to_string(),
+            },
+        ],
+        metadata: json!({ "idx": seq_hint }),
+    }
+}
+
+#[tokio::test]
+async fn tail_rehydrator_restores_tail_50_idempotently_on_empty_topic() {
+    let store = Arc::new(InMemoryStore::new());
+    let broker = Arc::new(MockKafkaBroker::new());
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let relay = OutboxRelay::new(store.clone(), broker.clone(), karapace.clone());
+
+    for i in 1..=65u64 {
+        store
+            .append_entry(sample_entry(i), "veriledger.audit.v1", None)
+            .await
+            .expect("append");
+    }
+    let published = relay.flush_once().await.expect("flush");
+    assert_eq!(published, 65);
+    assert_eq!(broker.records_snapshot().await.len(), 65);
+
+    // Simulate Aiven idle topic wipe: Kafka HWM == 0 while ledger has 65 rows
+    broker.reset_topic_to_empty().await;
+    assert_eq!(broker.records_snapshot().await.len(), 0);
+
+    let rehydrated =
+        rehydrate_tail_if_empty(&*store, &*broker, &karapace, "veriledger.audit.v1", None)
+            .await
+            .expect("rehydrate");
+    assert_eq!(rehydrated, 50);
+
+    // Must not duplicate ledger rows and chain must remain valid
+    assert_eq!(store.count_entries().await.unwrap(), 65);
+    let verify = store.verify_chain().await.unwrap();
+    assert!(verify.valid);
+    assert_eq!(verify.checked_count, 65);
+
+    // Verify Karapace 5-byte wire framing and tail seq 16..=65 at offsets 0..=49
+    let records = broker.records_snapshot().await;
+    assert_eq!(records.len(), 50);
+    assert_eq!(records[0].key, "16");
+    assert_eq!(records[0].offset, 0);
+    assert_eq!(records[49].key, "65");
+    assert_eq!(records[49].offset, 49);
+
+    let (schema_id, decoded) = decode_wire_value(&records[0].value).expect("valid wire frame");
+    assert_eq!(schema_id, 1);
+    assert_eq!(decoded.seq, 16);
+
+    // Stale kafka_offsets on seq < 16 must have been cleared so offset replay returns 50 entries
+    let replay = store.replay_by_offset(0, 49).await.expect("offset replay");
+    assert_eq!(replay.entry_count, 50);
+    assert_eq!(replay.from_seq, 16);
+    assert_eq!(replay.to_seq, 65);
+
+    // Second run must be a no-op because HWM > 0
+    let second = rehydrate_tail_if_empty(&*store, &*broker, &karapace, "veriledger.audit.v1", None)
+        .await
+        .expect("second rehydrate");
+    assert_eq!(second, 0);
+}
+
+#[tokio::test]
+async fn rss_stays_within_45mb_under_concurrent_bursts() {
+    let store = Arc::new(InMemoryStore::new());
+    let fixtures = builtin_fixtures();
+    let peppol_xml = fixtures
+        .iter()
+        .find(|f| f.id == "peppol_bis3_valid")
+        .unwrap()
+        .payload;
+
+    let mut handles = Vec::new();
+    for worker in 0..8u64 {
+        let st = Arc::clone(&store);
+        let xml = peppol_xml.to_string();
+        handles.push(tokio::spawn(async move {
+            for j in 0..50u64 {
+                let id = worker * 100 + j;
+                st.append_entry(sample_entry(id), "veriledger.audit.v1", None)
+                    .await
+                    .expect("append");
+                let res = validate_invoice_payload(InvoiceFormat::Xml, InvoiceProfile::Auto, &xml)
+                    .expect("validate");
+                assert!(res.valid);
+                if j % 10 == 0 {
+                    let v = st.verify_chain().await.expect("verify");
+                    assert!(v.valid);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        h.await.expect("worker task");
+    }
+
+    if let Some(rss_kb) = read_vm_rss_kb() {
+        let rss_mb = rss_kb as f64 / 1024.0;
+        println!(
+            "Measured test process VmRSS after concurrent burst: {rss_kb} KB ({rss_mb:.2} MB)"
+        );
+        assert!(
+            rss_kb <= 45 * 1024,
+            "VmRSS {rss_kb} KB ({rss_mb:.2} MB) exceeded 45 MB ceiling"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL and Redpanda containers (run in CI)"]
+async fn live_postgres_triggers_and_redpanda_rehydrator() {
+    use veriledger::config::AppConfig;
+    use veriledger::kafka::RskafkaBroker;
+    use veriledger::storage::postgres::PostgresStore;
+
+    let cfg = AppConfig::from_env();
+    let db_url = cfg
+        .database_url
+        .as_deref()
+        .expect("DATABASE_URL must be set for ignored CI test");
+    let store = Arc::new(PostgresStore::connect(db_url).await.expect("connect pg"));
+    let broker = Arc::new(RskafkaBroker::connect(&cfg).await.expect("connect rskafka"));
+    let karapace = Arc::new(
+        KarapaceClient::new(
+            cfg.schema_registry_url.clone(),
+            cfg.schema_registry_user.clone(),
+            cfg.schema_registry_pass.clone(),
+        )
+        .expect("karapace"),
+    );
+
+    // Confirm Postgres DEFERRABLE double-entry trigger rejects imbalanced direct SQL insert
+    let mut tx = store.pool().begin().await.expect("tx");
+    let bad_seq: i64 = 999_001;
+    let _ = sqlx::query(
+        "INSERT INTO audit_entries (seq, idempotency_key, request_hash, source_service, correlation_id, prev_hash, entry_hash, canonical_json, timestamp_utc)
+         VALUES ($1, 'pg-trig-bad', repeat('a', 64), 'test', 'c', repeat('0', 64), repeat('b', 64), '{}', '2026-12-17T00:00:00.000000Z')",
+    )
+    .bind(bad_seq)
+    .execute(&mut *tx)
+    .await;
+    let _ = sqlx::query(
+        "INSERT INTO audit_lines (entry_seq, line_index, account_code, direction, amount_cents, currency)
+         VALUES ($1, 0, '1000', 'DEBIT', 500, 'EUR'), ($1, 1, '4000', 'CREDIT', 400, 'EUR')",
+    )
+    .bind(bad_seq)
+    .execute(&mut *tx)
+    .await;
+    let commit_res = tx.commit().await;
+    assert!(
+        commit_res.is_err(),
+        "Postgres DEFERRABLE trigger must reject unbalanced entry on commit"
+    );
+
+    // Append valid entry + flush + verify chain
+    let out = store
+        .append_entry(sample_entry(1), &cfg.kafka_topic, None)
+        .await
+        .expect("append valid");
+    assert_eq!(out.entry.seq, 1);
+
+    let relay = OutboxRelay::new(store.clone(), broker.clone(), karapace.clone());
+    let flushed = relay.flush_once().await.expect("flush to redpanda");
+    assert!(flushed >= 1);
+
+    let verify = store.verify_chain().await.expect("verify");
+    assert!(verify.valid);
+}
