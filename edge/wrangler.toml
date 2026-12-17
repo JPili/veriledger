@@ -1,12 +1,14 @@
 name = "veriledger-edge"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
+workers_dev = true
 
 [assets]
 directory = "../web/out"
 binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/healthz"]
 
 [[ratelimits]]
 name = "SANDBOX_WRITE_LIMITER"
@@ -23,4 +25,4 @@ new_sqlite_classes = ["GlobalGateDO"]
 
 [vars]
 DAILY_WRITE_QUOTA = "500"
-ORIGIN_API_URL = "http://127.0.0.1:8081"
+ORIGIN_API_URL = "https://veriledger-6h47.onrender.com"
