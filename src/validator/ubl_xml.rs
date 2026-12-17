@@ -1,5 +1,5 @@
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion, escape::resolve_predefined_entity};
 
 use crate::error::LedgerError;
 use crate::validator::{ParsedInvoice, ParsedInvoiceLine, ParsedTaxSubtotal};
@@ -15,12 +15,24 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
     let mut text_buf = String::new();
     let mut last_scheme_id: Option<String> = None;
     let mut last_currency_id: Option<String> = None;
+    let mut xml_version = XmlVersion::Implicit1_0;
 
     loop {
         match reader.read_event() {
+            Ok(Event::Decl(ref d)) => {
+                if let Ok(ver) = d.xml_version() {
+                    xml_version = ver;
+                }
+            }
             Ok(Event::Start(ref e)) => {
                 let name = local_tag_name(e);
-                capture_attrs(&reader, e, &mut last_scheme_id, &mut last_currency_id);
+                capture_attrs(
+                    &reader,
+                    xml_version,
+                    e,
+                    &mut last_scheme_id,
+                    &mut last_currency_id,
+                );
                 stack.push(name.clone());
                 text_buf.clear();
 
@@ -32,7 +44,13 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
             }
             Ok(Event::Empty(ref e)) => {
                 let name = local_tag_name(e);
-                capture_attrs(&reader, e, &mut last_scheme_id, &mut last_currency_id);
+                capture_attrs(
+                    &reader,
+                    xml_version,
+                    e,
+                    &mut last_scheme_id,
+                    &mut last_currency_id,
+                );
                 if stack.last().map(|s| s.as_str()) == Some("Party") && name == "EndpointID" {
                     apply_endpoint(&stack, &mut invoice, String::new(), last_scheme_id.take());
                 }
@@ -40,10 +58,24 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
                 last_currency_id = None;
             }
             Ok(Event::Text(e)) => {
-                let txt = e.unescape().map_err(|err| {
-                    LedgerError::InvalidInput(format!("xml unescape error: {err}"))
-                })?;
+                let txt = e
+                    .xml_content(xml_version)
+                    .map_err(|err| LedgerError::InvalidInput(format!("xml decode error: {err}")))?;
                 text_buf.push_str(txt.as_ref());
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(ch) = e.resolve_char_ref().map_err(|err| {
+                    LedgerError::InvalidInput(format!("xml char ref error: {err}"))
+                })? {
+                    text_buf.push(ch);
+                } else {
+                    let name = e.xml_content(xml_version).map_err(|err| {
+                        LedgerError::InvalidInput(format!("xml entity decode error: {err}"))
+                    })?;
+                    if let Some(resolved) = resolve_predefined_entity(&name) {
+                        text_buf.push_str(resolved);
+                    }
+                }
             }
             Ok(Event::End(ref e)) => {
                 let name = local_tag_bytes(e.name().as_ref());
@@ -117,6 +149,7 @@ fn local_tag_bytes(raw: &[u8]) -> String {
 
 fn capture_attrs(
     reader: &Reader<&[u8]>,
+    xml_version: XmlVersion,
     e: &BytesStart<'_>,
     scheme_id: &mut Option<String>,
     currency_id: &mut Option<String>,
@@ -125,7 +158,7 @@ fn capture_attrs(
     *currency_id = None;
     for attr in e.attributes().flatten() {
         let key = local_tag_bytes(attr.key.as_ref());
-        if let Ok(val) = attr.decode_and_unescape_value(reader.decoder()) {
+        if let Ok(val) = attr.decoded_and_normalized_value(xml_version, reader.decoder()) {
             if key == "schemeID" {
                 *scheme_id = Some(val.trim().to_string());
             } else if key == "currencyID" {

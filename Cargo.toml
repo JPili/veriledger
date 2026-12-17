@@ -12,7 +12,7 @@ chrono = { version = "0.4", features = ["serde"] }
 futures = "0.3"
 hex = "0.4"
 prost = "0.14"
-quick-xml = "0.37"
+quick-xml = "0.41"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rskafka = { version = "0.6", default-features = false, features = ["transport-tls", "compression-gzip"] }
