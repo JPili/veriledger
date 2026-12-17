@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: veriledger
+      POSTGRES_PASSWORD: veriledger_dev_password
+      POSTGRES_DB: veriledger
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veriledger -d veriledger"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  redpanda:
+    image: redpandadata/redpanda:latest
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:9092
+      - --schema-registry-addr=0.0.0.0:8081
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container
+    ports:
+      - "9092:19092"
+      - "18081:8081"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  veriledger:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    environment:
+      HTTP_ADDR: 0.0.0.0:8081
+      GRPC_ADDR: 0.0.0.0:50051
+      STATIC_DIR: /app/static
+      DATABASE_URL: postgres://veriledger:veriledger_dev_password@postgres:5432/veriledger
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: veriledger.audit.v1
+      SCHEMA_REGISTRY_URL: http://redpanda:8081
+      ALLOWED_ORIGINS: http://localhost:8081,http://127.0.0.1:8081,http://localhost:3000,http://127.0.0.1:3000
+      RUST_LOG: info
+    ports:
+      - "8081:8081"
+      - "50051:50051"
+
+volumes:
+  pg_data:
+  redpanda_data:

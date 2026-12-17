@@ -1,0 +1,13 @@
+target/
+web/node_modules/
+web/.next/
+web/out/
+web/playwright-report/
+web/test-results/
+edge/node_modules/
+edge/.wrangler/
+.git/
+.env
+.env.*
+*.pem
+*.key
