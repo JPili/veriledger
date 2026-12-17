@@ -5,24 +5,24 @@ use serde::{Deserialize, Serialize};
 pub const OTEL_RING_CAPACITY: usize = 5_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompactSpan {
-    pub span_seq: u64,
+pub struct SpanRecord {
+    pub seq_id: u64,
     pub trace_id: String,
     pub span_id: String,
-    pub parent_span_id: Option<String>,
+    pub parent_span_id: String,
+    pub name: String,
     pub service_name: String,
-    pub span_name: String,
-    pub span_kind: String,
-    pub status: String,
-    pub start_unix_ms: i64,
-    pub duration_us: i64,
+    pub status_code: String,
     pub attributes: serde_json::Value,
+    pub start_time_ns: i64,
+    pub duration_ns: i64,
+    pub created_at: String,
 }
 
 #[derive(Debug)]
 pub struct SpanRingBuffer {
-    next_seq: u64,
-    spans: VecDeque<CompactSpan>,
+    next_seq_id: u64,
+    spans: VecDeque<SpanRecord>,
 }
 
 impl Default for SpanRingBuffer {
@@ -34,29 +34,29 @@ impl Default for SpanRingBuffer {
 impl SpanRingBuffer {
     pub fn new() -> Self {
         Self {
-            next_seq: 1,
+            next_seq_id: 1,
             spans: VecDeque::with_capacity(256),
         }
     }
 
-    pub fn push(&mut self, mut span: CompactSpan) {
-        if span.span_seq == 0 {
-            span.span_seq = self.next_seq;
+    pub fn push(&mut self, mut span: SpanRecord) {
+        if span.seq_id == 0 {
+            span.seq_id = self.next_seq_id;
         }
-        self.next_seq = self.next_seq.max(span.span_seq + 1);
+        self.next_seq_id = self.next_seq_id.max(span.seq_id + 1);
         if self.spans.len() >= OTEL_RING_CAPACITY {
             self.spans.pop_front();
         }
         self.spans.push_back(span);
     }
 
-    pub fn push_batch(&mut self, batch: Vec<CompactSpan>) {
+    pub fn push_batch(&mut self, batch: Vec<SpanRecord>) {
         for span in batch {
             self.push(span);
         }
     }
 
-    pub fn recent(&self, limit: usize) -> Vec<CompactSpan> {
+    pub fn recent(&self, limit: usize) -> Vec<SpanRecord> {
         let cap = limit.clamp(1, OTEL_RING_CAPACITY);
         self.spans.iter().rev().take(cap).cloned().collect()
     }

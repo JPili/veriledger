@@ -15,14 +15,16 @@ use crate::error::LedgerError;
 use crate::telemetry::traceparent::TraceContext;
 use crate::{AppReadiness, AppState};
 use proto::ledger_service_server::LedgerService;
+use proto::veri_ledger_service_server::VeriLedgerService;
 use proto::{
     AccountBalance as ProtoAccountBalance, AppendEntryRequest, AppendEntryResponse,
     CurrencyTotals as ProtoCurrencyTotals, Direction as ProtoDirection,
     EntryLine as ProtoEntryLine, GetEntryRequest, GetEntryResponse, GetSnapshotRequest,
     GetSnapshotResponse, HealthRequest, HealthResponse, LedgerEntry as ProtoLedgerEntry,
-    ListEntriesRequest, ListEntriesResponse, ReplayRequest, ReplayResponse, ValidateInvoiceRequest,
-    ValidateInvoiceResponse, ValidationDiagnostic as ProtoDiagnostic, VerifyChainRequest,
-    VerifyChainResponse,
+    ListEntriesRequest, ListEntriesResponse, RecordJournalEntryRequest, RecordJournalEntryResponse,
+    ReplayRequest, ReplayResponse, ValidateInvoiceRequest, ValidateInvoiceResponse,
+    ValidationDiagnostic as ProtoDiagnostic, VerifyChainRequest, VerifyChainResponse,
+    VerifyIntegrityRequest, VerifyIntegrityResponse,
 };
 
 pub struct LedgerGrpcService {
@@ -394,6 +396,127 @@ impl LedgerService for LedgerGrpcService {
                 ready,
                 head_seq,
                 kafka_mode: self.state.kafka_mode.clone(),
+            }),
+            &trace_ctx,
+        ))
+    }
+}
+
+fn trace_ctx_with_optional_trace_id<T>(req: &Request<T>, raw_trace_id: &str) -> TraceContext {
+    if req.metadata().get("traceparent").is_some() {
+        return extract_trace_ctx(req);
+    }
+    let trimmed = raw_trace_id.trim();
+    if trimmed.len() == 32
+        && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+        && !trimmed.bytes().all(|b| b == b'0')
+    {
+        return TraceContext {
+            trace_id: trimmed.to_ascii_lowercase(),
+            parent_span_id: None,
+            span_id: crate::telemetry::traceparent::generate_span_id(),
+            trace_flags: "01".to_string(),
+        };
+    }
+    TraceContext::from_header_or_new(None)
+}
+
+#[tonic::async_trait]
+impl VeriLedgerService for LedgerGrpcService {
+    async fn record_journal_entry(
+        &self,
+        request: Request<RecordJournalEntryRequest>,
+    ) -> Result<Response<RecordJournalEntryResponse>, Status> {
+        let trace_ctx = trace_ctx_with_optional_trace_id(&request, &request.get_ref().trace_id);
+        let req = request.into_inner();
+
+        if req.idempotency_key.trim().is_empty() {
+            return Err(Status::invalid_argument("idempotency_key is required"));
+        }
+        if req.account_debit.trim().is_empty() || req.account_credit.trim().is_empty() {
+            return Err(Status::invalid_argument(
+                "account_debit and account_credit are required",
+            ));
+        }
+        if req.amount_cents <= 0 {
+            return Err(Status::invalid_argument("amount_cents must be > 0"));
+        }
+
+        let input = AppendEntryInput {
+            idempotency_key: req.idempotency_key,
+            source_service: "actguard".to_string(),
+            correlation_id: req.action_id.clone(),
+            lines: vec![
+                EntryLine {
+                    account_code: req.account_debit,
+                    direction: Direction::Debit,
+                    amount_cents: req.amount_cents,
+                    currency: req.currency.clone(),
+                },
+                EntryLine {
+                    account_code: req.account_credit,
+                    direction: Direction::Credit,
+                    amount_cents: req.amount_cents,
+                    currency: req.currency,
+                },
+            ],
+            metadata: serde_json::json!({
+                "action_id": req.action_id,
+                "trace_id": req.trace_id,
+            }),
+        };
+
+        let output = self
+            .state
+            .append_entry(input, &trace_ctx)
+            .await
+            .map_err(|e| e.to_tonic_status())?;
+
+        Ok(attach_traceparent(
+            Response::new(RecordJournalEntryResponse {
+                entry_id: output.entry.seq.to_string(),
+                committed: true,
+                balance_checksum: output.entry.entry_hash,
+            }),
+            &trace_ctx,
+        ))
+    }
+
+    async fn verify_integrity(
+        &self,
+        request: Request<VerifyIntegrityRequest>,
+    ) -> Result<Response<VerifyIntegrityResponse>, Status> {
+        let trace_ctx = extract_trace_ctx(&request);
+        let start_ms = Utc::now().timestamp_millis();
+        let timer = Instant::now();
+
+        self.state
+            .ensure_ready()
+            .await
+            .map_err(|e| e.to_tonic_status())?;
+
+        let action_id = request.into_inner().action_id;
+        let res = self
+            .state
+            .store
+            .verify_action_integrity(Some(&action_id))
+            .await;
+
+        self.state.telemetry.record_span(
+            &trace_ctx,
+            "grpc.verify_integrity",
+            "SERVER",
+            if res.is_ok() { "OK" } else { "ERROR" },
+            start_ms,
+            timer.elapsed().as_micros() as i64,
+            serde_json::json!({ "action_id": action_id }),
+        );
+
+        let (balanced, entry_count) = res.map_err(|e| e.to_tonic_status())?;
+        Ok(attach_traceparent(
+            Response::new(VerifyIntegrityResponse {
+                balanced,
+                entry_count,
             }),
             &trace_ctx,
         ))

@@ -47,34 +47,67 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     id BIGSERIAL PRIMARY KEY,
     entry_seq BIGINT NOT NULL UNIQUE REFERENCES audit_entries(seq),
     topic TEXT NOT NULL,
-    payload_json JSONB NOT NULL,
-    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED')),
+    event_type TEXT NOT NULL DEFAULT 'ledger.entry.appended',
+    payload JSONB NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'DEAD_LETTER')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     kafka_offset BIGINT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    published_at TIMESTAMPTZ
+    published_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events(status, entry_seq) WHERE status = 'PENDING';
-CREATE INDEX IF NOT EXISTS idx_outbox_kafka_offset ON outbox_events(kafka_offset) WHERE kafka_offset IS NOT NULL;
-
-CREATE SEQUENCE IF NOT EXISTS otel_span_seq START 1;
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+    ON outbox_events (next_attempt_at, entry_seq)
+    WHERE status = 'PENDING';
+CREATE INDEX IF NOT EXISTS idx_outbox_kafka_offset
+    ON outbox_events (kafka_offset)
+    WHERE kafka_offset IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS otel_spans (
-    ring_slot INT PRIMARY KEY CHECK (ring_slot >= 0 AND ring_slot < 5000),
-    span_seq BIGINT NOT NULL,
-    trace_id CHAR(32) NOT NULL,
-    span_id CHAR(16) NOT NULL,
-    parent_span_id CHAR(16),
+    seq_id BIGSERIAL PRIMARY KEY,
+    trace_id TEXT NOT NULL,
+    span_id TEXT NOT NULL,
+    parent_span_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
     service_name TEXT NOT NULL,
-    span_name TEXT NOT NULL,
-    span_kind TEXT NOT NULL,
-    status TEXT NOT NULL,
-    start_unix_ms BIGINT NOT NULL,
-    duration_us BIGINT NOT NULL,
-    attributes_json JSONB NOT NULL
+    status_code TEXT NOT NULL DEFAULT 'OK',
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    start_time_ns BIGINT NOT NULL,
+    duration_ns BIGINT NOT NULL CHECK (duration_ns >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_otel_spans_seq ON otel_spans(span_seq DESC);
+CREATE INDEX IF NOT EXISTS idx_otel_spans_trace
+    ON otel_spans (trace_id, start_time_ns);
+
+CREATE OR REPLACE FUNCTION enforce_otel_spans_ring_buffer()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    cutoff_seq_id BIGINT;
+BEGIN
+    SELECT seq_id
+    INTO cutoff_seq_id
+    FROM otel_spans
+    ORDER BY seq_id DESC
+    OFFSET 5000
+    LIMIT 1;
+
+    IF cutoff_seq_id IS NOT NULL THEN
+        DELETE FROM otel_spans WHERE seq_id <= cutoff_seq_id;
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_otel_spans_ring_buffer ON otel_spans;
+CREATE TRIGGER trg_otel_spans_ring_buffer
+    AFTER INSERT ON otel_spans
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION enforce_otel_spans_ring_buffer();
 
 -- Double-entry enforcement trigger (DEFERRABLE INITIALLY DEFERRED)
 CREATE OR REPLACE FUNCTION fn_enforce_double_entry()

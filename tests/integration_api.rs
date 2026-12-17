@@ -10,9 +10,13 @@ use tower::ServiceExt;
 
 use veriledger::grpc::LedgerGrpcService;
 use veriledger::grpc::proto::ledger_service_server::LedgerService;
+use veriledger::grpc::proto::veri_ledger_service_client::VeriLedgerServiceClient;
+use veriledger::grpc::proto::veri_ledger_service_server::{
+    VeriLedgerService, VeriLedgerServiceServer,
+};
 use veriledger::grpc::proto::{
     AppendEntryRequest, Direction as ProtoDirection, EntryLine as ProtoEntryLine, HealthRequest,
-    VerifyChainRequest,
+    RecordJournalEntryRequest, VerifyChainRequest, VerifyIntegrityRequest,
 };
 use veriledger::kafka::karapace::KarapaceClient;
 use veriledger::kafka::{EventStream, MockKafkaBroker};
@@ -370,4 +374,76 @@ async fn rest_append_tamper_lock_reset_replay_and_redaction_flow() {
 
     let otlp_json = build_otlp_payload("veriledger", &spans).to_string();
     assert!(!otlp_json.contains("super-secret-token"));
+    assert!(
+        spans
+            .iter()
+            .all(|s| !s.name.is_empty() && s.duration_ns >= 0)
+    );
+}
+
+#[tokio::test]
+async fn actguard_veriledger_service_record_and_verify_integrity() {
+    let (state, _broker, shutdown_tx) = make_test_state();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let incoming = Box::pin(futures::stream::unfold(listener, |l| async move {
+        let res = l.accept().await.map(|(stream, _)| stream);
+        Some((res, l))
+    }));
+    let mut server_shutdown = shutdown_tx.subscribe();
+
+    let svc = LedgerGrpcService::new(Arc::clone(&state));
+    let server_task = tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .add_service(VeriLedgerServiceServer::new(svc))
+            .serve_with_incoming_shutdown(incoming, async move {
+                let _ = server_shutdown.changed().await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let endpoint = format!("http://{addr}");
+    let mut client = VeriLedgerServiceClient::connect(endpoint).await.unwrap();
+
+    let rec = client
+        .record_journal_entry(RecordJournalEntryRequest {
+            idempotency_key: "actguard-idem-1".to_string(),
+            action_id: "action-uuid-001".to_string(),
+            account_debit: "1000:Clearing".to_string(),
+            account_credit: "2100:RefundLiability".to_string(),
+            amount_cents: 45_000,
+            currency: "USD".to_string(),
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".to_string(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(rec.entry_id, "1");
+    assert!(rec.committed);
+    assert_eq!(rec.balance_checksum.len(), 64);
+
+    // Direct trait verify for another action returns 0 count, while action-uuid-001 returns 1
+    let verify_action = client
+        .verify_integrity(VerifyIntegrityRequest {
+            action_id: "action-uuid-001".to_string(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(verify_action.balanced);
+    assert_eq!(verify_action.entry_count, 1);
+
+    let verify_all = LedgerGrpcService::new(Arc::clone(&state))
+        .verify_integrity(TonicRequest::new(VerifyIntegrityRequest {
+            action_id: String::new(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(verify_all.balanced);
+    assert_eq!(verify_all.entry_count, 1);
+
+    let _ = shutdown_tx.send(true);
+    let _ = server_task.await;
 }

@@ -5,19 +5,21 @@ pub mod traceparent;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::Utc;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
+use crate::domain::canonical::format_timestamp_utc;
 use crate::storage::LedgerStore;
 use otlp_http::OtlpHttpExporter;
-use ring_buffer::CompactSpan;
+use ring_buffer::SpanRecord;
 use traceparent::{TraceContext, redact_attributes};
 
 pub const SPAN_CHANNEL_CAPACITY: usize = 512;
 
 #[derive(Clone)]
 pub struct TelemetryHub {
-    sender: mpsc::Sender<CompactSpan>,
+    sender: mpsc::Sender<SpanRecord>,
     service_name: String,
 }
 
@@ -29,13 +31,13 @@ impl TelemetryHub {
         otel_headers: Option<String>,
         mut shutdown: watch::Receiver<bool>,
     ) -> (Self, tokio::task::JoinHandle<()>) {
-        let (tx, mut rx) = mpsc::channel::<CompactSpan>(SPAN_CHANNEL_CAPACITY);
+        let (tx, mut rx) = mpsc::channel::<SpanRecord>(SPAN_CHANNEL_CAPACITY);
         let exporter =
             otel_endpoint.and_then(|ep| OtlpHttpExporter::new(ep, otel_headers.as_deref()));
         let svc = service_name.clone();
 
         let handle = tokio::spawn(async move {
-            let mut batch: Vec<CompactSpan> = Vec::with_capacity(32);
+            let mut batch: Vec<SpanRecord> = Vec::with_capacity(32);
             let mut ticker = tokio::time::interval(Duration::from_secs(2));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -93,25 +95,31 @@ impl TelemetryHub {
     pub fn record_span(
         &self,
         ctx: &TraceContext,
-        span_name: &str,
+        name: &str,
         span_kind: &str,
-        status: &str,
+        status_code: &str,
         start_unix_ms: i64,
         duration_us: i64,
         attributes: serde_json::Value,
     ) {
-        let span = CompactSpan {
-            span_seq: 0,
+        let mut attrs = redact_attributes(attributes);
+        if let serde_json::Value::Object(ref mut map) = attrs {
+            map.entry("span.kind".to_string())
+                .or_insert_with(|| serde_json::Value::String(span_kind.to_string()));
+        }
+
+        let span = SpanRecord {
+            seq_id: 0,
             trace_id: ctx.trace_id.clone(),
             span_id: ctx.span_id.clone(),
-            parent_span_id: ctx.parent_span_id.clone(),
+            parent_span_id: ctx.parent_span_id.clone().unwrap_or_default(),
+            name: name.to_string(),
             service_name: self.service_name.clone(),
-            span_name: span_name.to_string(),
-            span_kind: span_kind.to_string(),
-            status: status.to_string(),
-            start_unix_ms,
-            duration_us,
-            attributes: redact_attributes(attributes),
+            status_code: status_code.to_string(),
+            attributes: attrs,
+            start_time_ns: start_unix_ms.max(0).saturating_mul(1_000_000),
+            duration_ns: duration_us.max(0).saturating_mul(1_000),
+            created_at: format_timestamp_utc(Utc::now()),
         };
         let _ = self.sender.try_send(span);
     }
@@ -121,7 +129,7 @@ async fn flush_batch(
     store: &Arc<dyn LedgerStore>,
     exporter: Option<&OtlpHttpExporter>,
     service_name: &str,
-    batch: &mut Vec<CompactSpan>,
+    batch: &mut Vec<SpanRecord>,
 ) {
     let drained = std::mem::take(batch);
     if let Some(exp) = exporter {

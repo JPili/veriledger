@@ -15,7 +15,7 @@ use crate::domain::{
 };
 use crate::error::LedgerError;
 use crate::storage::{LedgerStore, OutboxEventPayload, OutboxRow};
-use crate::telemetry::ring_buffer::{CompactSpan, SpanRingBuffer};
+use crate::telemetry::ring_buffer::{SpanRecord, SpanRingBuffer};
 
 pub const MAX_IN_MEMORY_ENTRIES: usize = 10_000;
 
@@ -526,13 +526,37 @@ impl LedgerStore for InMemoryStore {
         Ok(tail)
     }
 
-    async fn record_spans(&self, spans: Vec<CompactSpan>) -> Result<(), LedgerError> {
+    async fn verify_action_integrity(
+        &self,
+        action_id: Option<&str>,
+    ) -> Result<(bool, i64), LedgerError> {
+        let chain = self.verify_chain().await?;
+        let guard = self.inner.read().await;
+        let filter = action_id.map(str::trim).filter(|s| !s.is_empty());
+
+        let mut count = 0i64;
+        let mut all_balanced = chain.valid;
+        for entry in &guard.entries {
+            if let Some(aid) = filter
+                && entry.correlation_id != aid
+            {
+                continue;
+            }
+            count += 1;
+            if validate_lines(&entry.lines).is_err() {
+                all_balanced = false;
+            }
+        }
+        Ok((all_balanced, count))
+    }
+
+    async fn record_spans(&self, spans: Vec<SpanRecord>) -> Result<(), LedgerError> {
         let mut guard = self.inner.write().await;
         guard.spans.push_batch(spans);
         Ok(())
     }
 
-    async fn list_traces(&self, limit: usize) -> Result<Vec<CompactSpan>, LedgerError> {
+    async fn list_traces(&self, limit: usize) -> Result<Vec<SpanRecord>, LedgerError> {
         let guard = self.inner.read().await;
         Ok(guard.spans.recent(limit))
     }

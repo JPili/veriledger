@@ -17,7 +17,7 @@ use crate::domain::{
 };
 use crate::error::LedgerError;
 use crate::storage::{LedgerStore, OutboxEventPayload, OutboxRow};
-use crate::telemetry::ring_buffer::{CompactSpan, OTEL_RING_CAPACITY};
+use crate::telemetry::ring_buffer::{OTEL_RING_CAPACITY, SpanRecord};
 
 pub struct PostgresStore {
     pool: PgPool,
@@ -323,8 +323,8 @@ impl LedgerStore for PostgresStore {
             .map_err(|e| LedgerError::Storage(format!("outbox json encode failed: {e}")))?;
 
         sqlx::query(
-            "INSERT INTO outbox_events (entry_seq, topic, payload_json, status)
-             VALUES ($1, $2, $3, 'PENDING')",
+            "INSERT INTO outbox_events (entry_seq, topic, event_type, payload, status)
+             VALUES ($1, $2, 'ledger.entry.appended', $3, 'PENDING')",
         )
         .bind(seq_i64)
         .bind(topic)
@@ -758,7 +758,7 @@ impl LedgerStore for PostgresStore {
 
     async fn fetch_pending_outbox(&self, limit: usize) -> Result<Vec<OutboxRow>, LedgerError> {
         let rows = sqlx::query(
-            "SELECT id, entry_seq, topic, payload_json
+            "SELECT id, entry_seq, topic, payload
              FROM outbox_events
              WHERE status = 'PENDING'
              ORDER BY entry_seq ASC
@@ -781,7 +781,7 @@ impl LedgerStore for PostgresStore {
                 .try_get("topic")
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
             let payload_json: serde_json::Value = row
-                .try_get("payload_json")
+                .try_get("payload")
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
             let payload: OutboxEventPayload = serde_json::from_value(payload_json)
                 .map_err(|e| LedgerError::Storage(format!("decode outbox payload: {e}")))?;
@@ -873,7 +873,61 @@ impl LedgerStore for PostgresStore {
         Ok(out)
     }
 
-    async fn record_spans(&self, spans: Vec<CompactSpan>) -> Result<(), LedgerError> {
+    async fn verify_action_integrity(
+        &self,
+        action_id: Option<&str>,
+    ) -> Result<(bool, i64), LedgerError> {
+        let chain = self.verify_chain().await?;
+        let filter = action_id.map(str::trim).filter(|s| !s.is_empty());
+
+        let count: i64 = if let Some(aid) = filter {
+            sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries WHERE correlation_id = $1")
+                .bind(aid)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| LedgerError::Storage(format!("verify_action_integrity count: {e}")))?
+        } else {
+            sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| LedgerError::Storage(format!("verify_action_integrity count: {e}")))?
+        };
+
+        let unbalanced_count: i64 = if let Some(aid) = filter {
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM (
+                    SELECT l.entry_seq
+                    FROM audit_entries e
+                    JOIN audit_lines l ON l.entry_seq = e.seq
+                    WHERE e.correlation_id = $1
+                    GROUP BY l.entry_seq, l.currency
+                    HAVING SUM(CASE WHEN l.direction = 'DEBIT' THEN l.amount_cents::NUMERIC ELSE 0 END)
+                        <> SUM(CASE WHEN l.direction = 'CREDIT' THEN l.amount_cents::NUMERIC ELSE 0 END)
+                ) bad",
+            )
+            .bind(aid)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| LedgerError::Storage(format!("verify_action_integrity check: {e}")))?
+        } else {
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM (
+                    SELECT l.entry_seq
+                    FROM audit_lines l
+                    GROUP BY l.entry_seq, l.currency
+                    HAVING SUM(CASE WHEN l.direction = 'DEBIT' THEN l.amount_cents::NUMERIC ELSE 0 END)
+                        <> SUM(CASE WHEN l.direction = 'CREDIT' THEN l.amount_cents::NUMERIC ELSE 0 END)
+                ) bad",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| LedgerError::Storage(format!("verify_action_integrity check: {e}")))?
+        };
+
+        Ok((chain.valid && unbalanced_count == 0, count))
+    }
+
+    async fn record_spans(&self, spans: Vec<SpanRecord>) -> Result<(), LedgerError> {
         if spans.is_empty() {
             return Ok(());
         }
@@ -885,39 +939,20 @@ impl LedgerStore for PostgresStore {
 
         for span in spans {
             sqlx::query(
-                "WITH next_seq AS (
-                     SELECT nextval('otel_span_seq') AS s
-                 )
-                 INSERT INTO otel_spans
-                 (ring_slot, span_seq, trace_id, span_id, parent_span_id, service_name,
-                  span_name, span_kind, status, start_unix_ms, duration_us, attributes_json)
-                 SELECT
-                     (s % $1)::INT, s, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-                 FROM next_seq
-                 ON CONFLICT (ring_slot) DO UPDATE SET
-                     span_seq = EXCLUDED.span_seq,
-                     trace_id = EXCLUDED.trace_id,
-                     span_id = EXCLUDED.span_id,
-                     parent_span_id = EXCLUDED.parent_span_id,
-                     service_name = EXCLUDED.service_name,
-                     span_name = EXCLUDED.span_name,
-                     span_kind = EXCLUDED.span_kind,
-                     status = EXCLUDED.status,
-                     start_unix_ms = EXCLUDED.start_unix_ms,
-                     duration_us = EXCLUDED.duration_us,
-                     attributes_json = EXCLUDED.attributes_json",
+                "INSERT INTO otel_spans
+                 (trace_id, span_id, parent_span_id, name, service_name,
+                  status_code, attributes, start_time_ns, duration_ns)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
-            .bind(OTEL_RING_CAPACITY as i64)
             .bind(&span.trace_id)
             .bind(&span.span_id)
             .bind(&span.parent_span_id)
+            .bind(&span.name)
             .bind(&span.service_name)
-            .bind(&span.span_name)
-            .bind(&span.span_kind)
-            .bind(&span.status)
-            .bind(span.start_unix_ms)
-            .bind(span.duration_us)
+            .bind(&span.status_code)
             .bind(&span.attributes)
+            .bind(span.start_time_ns)
+            .bind(span.duration_ns.max(0))
             .execute(&mut *tx)
             .await
             .map_err(|e| LedgerError::Storage(format!("insert otel_spans failed: {e}")))?;
@@ -929,13 +964,14 @@ impl LedgerStore for PostgresStore {
         Ok(())
     }
 
-    async fn list_traces(&self, limit: usize) -> Result<Vec<CompactSpan>, LedgerError> {
+    async fn list_traces(&self, limit: usize) -> Result<Vec<SpanRecord>, LedgerError> {
         let cap = limit.clamp(1, OTEL_RING_CAPACITY) as i64;
         let rows = sqlx::query(
-            "SELECT span_seq, trace_id, span_id, parent_span_id, service_name,
-                    span_name, span_kind, status, start_unix_ms, duration_us, attributes_json
+            "SELECT seq_id, trace_id, span_id, parent_span_id, name, service_name,
+                    status_code, attributes, start_time_ns, duration_ns,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_utc
              FROM otel_spans
-             ORDER BY span_seq DESC
+             ORDER BY seq_id DESC
              LIMIT $1",
         )
         .bind(cap)
@@ -945,45 +981,40 @@ impl LedgerStore for PostgresStore {
 
         let mut spans = Vec::with_capacity(rows.len());
         for row in rows {
-            let span_seq: i64 = row
-                .try_get("span_seq")
+            let seq_id: i64 = row
+                .try_get("seq_id")
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
-            spans.push(CompactSpan {
-                span_seq: span_seq as u64,
+            spans.push(SpanRecord {
+                seq_id: seq_id as u64,
                 trace_id: row
-                    .try_get::<String, _>("trace_id")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?
-                    .trim()
-                    .to_string(),
+                    .try_get("trace_id")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
                 span_id: row
-                    .try_get::<String, _>("span_id")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?
-                    .trim()
-                    .to_string(),
+                    .try_get("span_id")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
                 parent_span_id: row
-                    .try_get::<Option<String>, _>("parent_span_id")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?
-                    .map(|s| s.trim().to_string()),
+                    .try_get("parent_span_id")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
+                name: row
+                    .try_get("name")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
                 service_name: row
                     .try_get("service_name")
                     .map_err(|e| LedgerError::Storage(e.to_string()))?,
-                span_name: row
-                    .try_get("span_name")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
-                span_kind: row
-                    .try_get("span_kind")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
-                status: row
-                    .try_get("status")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
-                start_unix_ms: row
-                    .try_get("start_unix_ms")
-                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
-                duration_us: row
-                    .try_get("duration_us")
+                status_code: row
+                    .try_get("status_code")
                     .map_err(|e| LedgerError::Storage(e.to_string()))?,
                 attributes: row
-                    .try_get("attributes_json")
+                    .try_get("attributes")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
+                start_time_ns: row
+                    .try_get("start_time_ns")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
+                duration_ns: row
+                    .try_get("duration_ns")
+                    .map_err(|e| LedgerError::Storage(e.to_string()))?,
+                created_at: row
+                    .try_get("created_at_utc")
                     .map_err(|e| LedgerError::Storage(e.to_string()))?,
             });
         }

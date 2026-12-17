@@ -4,7 +4,7 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::telemetry::ring_buffer::CompactSpan;
+use crate::telemetry::ring_buffer::SpanRecord;
 
 #[derive(Clone)]
 pub struct OtlpHttpExporter {
@@ -47,7 +47,7 @@ impl OtlpHttpExporter {
         })
     }
 
-    pub async fn export_batch(&self, service_name: &str, spans: &[CompactSpan]) {
+    pub async fn export_batch(&self, service_name: &str, spans: &[SpanRecord]) {
         if spans.is_empty() {
             return;
         }
@@ -66,12 +66,12 @@ impl OtlpHttpExporter {
     }
 }
 
-pub fn build_otlp_payload(service_name: &str, spans: &[CompactSpan]) -> Value {
+pub fn build_otlp_payload(service_name: &str, spans: &[SpanRecord]) -> Value {
     let otlp_spans: Vec<Value> = spans
         .iter()
         .map(|s| {
-            let start_ns = (s.start_unix_ms.max(0) as u128) * 1_000_000;
-            let end_ns = start_ns + (s.duration_us.max(0) as u128) * 1_000;
+            let start_ns = s.start_time_ns.max(0) as u128;
+            let end_ns = start_ns + (s.duration_ns.max(0) as u128);
             let attrs = match &s.attributes {
                 Value::Object(map) => map
                     .iter()
@@ -93,28 +93,33 @@ pub fn build_otlp_payload(service_name: &str, spans: &[CompactSpan]) -> Value {
                     .collect::<Vec<_>>(),
                 _ => Vec::new(),
             };
-            let kind = match s.span_kind.as_str() {
+            let kind = match s
+                .attributes
+                .get("span.kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("INTERNAL")
+            {
                 "SERVER" => 2,
                 "CLIENT" => 3,
                 "PRODUCER" => 4,
                 "CONSUMER" => 5,
                 _ => 1,
             };
-            let status_code = if s.status == "ERROR" { 2 } else { 1 };
+            let status_code = if s.status_code == "ERROR" { 2 } else { 1 };
             let mut obj = serde_json::Map::new();
             obj.insert("traceId".to_string(), json!(s.trace_id));
             obj.insert("spanId".to_string(), json!(s.span_id));
-            if let Some(parent) = &s.parent_span_id {
-                obj.insert("parentSpanId".to_string(), json!(parent));
+            if !s.parent_span_id.is_empty() {
+                obj.insert("parentSpanId".to_string(), json!(s.parent_span_id));
             }
-            obj.insert("name".to_string(), json!(s.span_name));
+            obj.insert("name".to_string(), json!(s.name));
             obj.insert("kind".to_string(), json!(kind));
             obj.insert("startTimeUnixNano".to_string(), json!(start_ns.to_string()));
             obj.insert("endTimeUnixNano".to_string(), json!(end_ns.to_string()));
             obj.insert("attributes".to_string(), Value::Array(attrs));
             obj.insert(
                 "status".to_string(),
-                json!({ "code": status_code, "message": s.status }),
+                json!({ "code": status_code, "message": s.status_code }),
             );
             Value::Object(obj)
         })

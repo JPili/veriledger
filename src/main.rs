@@ -9,6 +9,7 @@ use tracing_subscriber::EnvFilter;
 use veriledger::config::AppConfig;
 use veriledger::grpc::LedgerGrpcService;
 use veriledger::grpc::proto::ledger_service_server::LedgerServiceServer;
+use veriledger::grpc::proto::veri_ledger_service_server::VeriLedgerServiceServer;
 use veriledger::kafka::karapace::KarapaceClient;
 use veriledger::kafka::producer::OutboxRelay;
 use veriledger::kafka::rehydrator::{rehydrate_tail_if_empty, spawn_rehydrator_heartbeat};
@@ -157,11 +158,13 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let grpc_service = LedgerGrpcService::new(Arc::clone(&state));
+    let ledger_grpc = LedgerGrpcService::new(Arc::clone(&state));
+    let veriledger_grpc = LedgerGrpcService::new(Arc::clone(&state));
     let mut grpc_shutdown = shutdown_rx.clone();
     let grpc_task = tokio::spawn(async move {
         let server = TonicServer::builder()
-            .add_service(LedgerServiceServer::new(grpc_service))
+            .add_service(LedgerServiceServer::new(ledger_grpc))
+            .add_service(VeriLedgerServiceServer::new(veriledger_grpc))
             .serve_with_shutdown(grpc_addr, async move {
                 while !*grpc_shutdown.borrow() {
                     if grpc_shutdown.changed().await.is_err() {

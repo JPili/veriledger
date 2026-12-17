@@ -26,7 +26,7 @@ use crate::kafka::karapace::KarapaceClient;
 use crate::kafka::producer::OutboxRelay;
 use crate::storage::LedgerStore;
 use crate::telemetry::TelemetryHub;
-use crate::telemetry::ring_buffer::CompactSpan;
+use crate::telemetry::ring_buffer::SpanRecord;
 use crate::telemetry::traceparent::TraceContext;
 use crate::validator::{
     InvoiceFixture, InvoiceFormat, InvoiceProfile, ValidationOutcome, builtin_fixtures,
@@ -49,7 +49,7 @@ pub struct SnapshotResponse {
     pub tamper_active: bool,
     pub entries: Vec<LedgerEntry>,
     pub balances: Vec<AccountBalance>,
-    pub recent_traces: Vec<CompactSpan>,
+    pub recent_traces: Vec<SpanRecord>,
     pub fixtures: Vec<InvoiceFixture>,
     pub generated_at_utc: String,
 }

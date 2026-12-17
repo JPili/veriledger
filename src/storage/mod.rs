@@ -10,7 +10,7 @@ use crate::domain::{
     VerificationResult,
 };
 use crate::error::LedgerError;
-use crate::telemetry::ring_buffer::CompactSpan;
+use crate::telemetry::ring_buffer::SpanRecord;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxEventPayload {
@@ -89,7 +89,12 @@ pub trait LedgerStore: Send + Sync {
         topic: &str,
     ) -> Result<Vec<OutboxRow>, LedgerError>;
 
-    async fn record_spans(&self, spans: Vec<CompactSpan>) -> Result<(), LedgerError>;
+    async fn verify_action_integrity(
+        &self,
+        action_id: Option<&str>,
+    ) -> Result<(bool, i64), LedgerError>;
 
-    async fn list_traces(&self, limit: usize) -> Result<Vec<CompactSpan>, LedgerError>;
+    async fn record_spans(&self, spans: Vec<SpanRecord>) -> Result<(), LedgerError>;
+
+    async fn list_traces(&self, limit: usize) -> Result<Vec<SpanRecord>, LedgerError>;
 }
