@@ -90,11 +90,14 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
         }
     }
 
-    if !stack.iter().any(|_| false)
-        && invoice.invoice_id.is_empty()
-        && invoice.lines.is_empty()
-        && invoice.currency.is_empty()
-    {
+    if !stack.is_empty() {
+        return Err(LedgerError::InvalidInput(format!(
+            "malformed XML: unclosed element(s): {}",
+            stack.join(", ")
+        )));
+    }
+
+    if invoice.invoice_id.is_empty() && invoice.lines.is_empty() && invoice.currency.is_empty() {
         return Err(LedgerError::InvalidInput(
             "payload does not contain a recognizable UBL Invoice document".to_string(),
         ));
@@ -171,7 +174,7 @@ fn apply_header_field(
         "IssueDate" if depth == 2 => invoice.issue_date = non_empty(val),
         "DocumentCurrencyCode" if depth == 2 => invoice.currency = val,
         "EndpointID" => apply_endpoint(stack, invoice, val, scheme),
-        "CompanyID" => {
+        "CompanyID" if stack.iter().any(|s| s == "PartyTaxScheme") => {
             if stack.iter().any(|s| s == "AccountingSupplierParty") {
                 invoice.supplier_vat_or_reg_id = non_empty(val);
             } else if stack.iter().any(|s| s == "AccountingCustomerParty") {

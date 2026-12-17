@@ -25,9 +25,9 @@ use crate::kafka::EventStream;
 use crate::kafka::karapace::KarapaceClient;
 use crate::kafka::producer::OutboxRelay;
 use crate::storage::LedgerStore;
-use crate::telemetry::TelemetryHub;
 use crate::telemetry::ring_buffer::SpanRecord;
 use crate::telemetry::traceparent::TraceContext;
+use crate::telemetry::{TelemetryHub, now_unix_ns};
 use crate::validator::{
     InvoiceFixture, InvoiceFormat, InvoiceProfile, ValidationOutcome, builtin_fixtures,
     validate_invoice_payload,
@@ -118,7 +118,7 @@ impl AppState {
         trace_ctx: &TraceContext,
     ) -> Result<AppendEntryOutput, LedgerError> {
         self.ensure_ready().await?;
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
         let tp = trace_ctx.to_traceparent();
         let result = self
@@ -143,8 +143,8 @@ impl AppState {
             "ledger.append_entry",
             "INTERNAL",
             status,
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             attrs,
         );
 
@@ -161,7 +161,7 @@ impl AppState {
         trace_ctx: &TraceContext,
     ) -> Result<VerificationResult, LedgerError> {
         self.ensure_ready().await?;
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
         let res = self.store.verify_chain().await;
         let status = match &res {
@@ -181,8 +181,8 @@ impl AppState {
             "ledger.verify_chain",
             "INTERNAL",
             status,
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             attrs,
         );
         res
@@ -194,7 +194,7 @@ impl AppState {
         trace_ctx: &TraceContext,
     ) -> Result<TamperResult, LedgerError> {
         self.ensure_ready().await?;
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
         let res = self.store.simulate_tamper(target_seq).await;
         self.telemetry.record_span(
@@ -202,8 +202,8 @@ impl AppState {
             "ledger.simulate_tamper",
             "INTERNAL",
             if res.is_ok() { "OK" } else { "ERROR" },
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({ "target_seq": target_seq }),
         );
         res
@@ -214,7 +214,7 @@ impl AppState {
         trace_ctx: &TraceContext,
     ) -> Result<VerificationResult, LedgerError> {
         self.ensure_ready().await?;
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
         let res = self.store.reset_tamper().await;
         self.telemetry.record_span(
@@ -222,8 +222,8 @@ impl AppState {
             "ledger.reset_tamper",
             "INTERNAL",
             if res.is_ok() { "OK" } else { "ERROR" },
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({}),
         );
         res
@@ -240,7 +240,7 @@ impl AppState {
     ) -> Result<ValidateResponse, LedgerError> {
         let fmt = InvoiceFormat::parse(format)?;
         let prof = InvoiceProfile::parse(profile)?;
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
 
         let outcome = validate_invoice_payload(fmt, prof, payload)?;
@@ -280,8 +280,8 @@ impl AppState {
             "validator.validate_invoice",
             "INTERNAL",
             if outcome.valid { "OK" } else { "ERROR" },
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({
                 "profile": outcome.profile,
                 "valid": outcome.valid,

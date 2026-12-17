@@ -13,6 +13,8 @@
 node_modules/
 web/.next/
 web/out/
+web/next-env.d.ts
+*.tsbuildinfo
 web/playwright-report/
 web/test-results/
 edge/.wrangler/

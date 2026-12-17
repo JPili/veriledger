@@ -2,20 +2,21 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::domain::AppendEntryInput;
 use crate::error::LedgerError;
+use crate::telemetry::now_unix_ns;
 use crate::telemetry::traceparent::{TraceContext, redact_header_value};
 use crate::validator::builtin_fixtures;
 use crate::{AppReadiness, AppState};
@@ -163,7 +164,7 @@ async fn traceparent_middleware(
 
     req.extensions_mut().insert(trace_ctx.clone());
 
-    let start_ms = Utc::now().timestamp_millis();
+    let start_ns = now_unix_ns();
     let timer = Instant::now();
     let mut resp = next.run(req).await;
 
@@ -179,8 +180,8 @@ async fn traceparent_middleware(
         &format!("HTTP {method} {path}"),
         "SERVER",
         span_status,
-        start_ms,
-        timer.elapsed().as_micros() as i64,
+        start_ns,
+        i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
         serde_json::json!({
             "http.method": method,
             "http.route": path,
@@ -190,11 +191,6 @@ async fn traceparent_middleware(
     );
 
     resp
-}
-
-fn trace_from_headers(headers: &HeaderMap) -> TraceContext {
-    let raw = headers.get("traceparent").and_then(|v| v.to_str().ok());
-    TraceContext::from_header_or_new(raw)
 }
 
 fn error_response(err: LedgerError, trace_id: &str) -> Response {
@@ -235,8 +231,11 @@ async fn healthz(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn get_snapshot(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+async fn get_snapshot(
+    State(state): State<Arc<AppState>>,
+    Extension(trace_ctx): Extension<TraceContext>,
+) -> Response {
+    let child = trace_ctx.child();
     match state.readiness_state().await {
         AppReadiness::WarmingUp { phase } => warming_response(phase),
         AppReadiness::Ready => match state.snapshot().await {
@@ -248,17 +247,17 @@ async fn get_snapshot(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
                 );
                 resp
             }
-            Err(err) => error_response(err, &trace_ctx.trace_id),
+            Err(err) => error_response(err, &child.trace_id),
         },
     }
 }
 
 async fn list_entries(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     Query(query): Query<ListEntriesQuery>,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     if let Err(LedgerError::WarmingUp { phase }) = state.ensure_ready().await {
         return warming_response(phase);
     }
@@ -269,27 +268,27 @@ async fn list_entries(
             Json(ListEntriesResponse { entries, head_seq }),
         )
             .into_response(),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
 async fn append_entry(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     body: Bytes,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     let input: AppendEntryInput = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(err) => {
             return error_response(
                 LedgerError::InvalidInput(format!("invalid JSON body: {err}")),
-                &trace_ctx.trace_id,
+                &child.trace_id,
             );
         }
     };
 
-    match state.append_entry(input, &trace_ctx).await {
+    match state.append_entry(input, &child).await {
         Ok(out) => {
             let status = if out.idempotent_replay {
                 StatusCode::OK
@@ -299,25 +298,28 @@ async fn append_entry(
             (status, Json(out)).into_response()
         }
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
-async fn verify_chain(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
-    match state.verify_chain(&trace_ctx).await {
+async fn verify_chain(
+    State(state): State<Arc<AppState>>,
+    Extension(trace_ctx): Extension<TraceContext>,
+) -> Response {
+    let child = trace_ctx.child();
+    match state.verify_chain(&child).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
 async fn simulate_tamper(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     body: Bytes,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     let seq = if body.iter().all(|b| b.is_ascii_whitespace()) {
         None
     } else {
@@ -326,34 +328,37 @@ async fn simulate_tamper(
             Err(err) => {
                 return error_response(
                     LedgerError::InvalidInput(format!("invalid JSON body: {err}")),
-                    &trace_ctx.trace_id,
+                    &child.trace_id,
                 );
             }
         }
     };
 
-    match state.simulate_tamper(seq, &trace_ctx).await {
+    match state.simulate_tamper(seq, &child).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
-async fn reset_tamper(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
-    match state.reset_tamper(&trace_ctx).await {
+async fn reset_tamper(
+    State(state): State<Arc<AppState>>,
+    Extension(trace_ctx): Extension<TraceContext>,
+) -> Response {
+    let child = trace_ctx.child();
+    match state.reset_tamper(&child).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
 async fn replay(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     Query(query): Query<ReplayQuery>,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     let res = match (
         query.from_seq,
         query.to_seq,
@@ -374,7 +379,7 @@ async fn replay(
     match res {
         Ok(out) => (StatusCode::OK, Json(out)).into_response(),
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
@@ -384,16 +389,16 @@ async fn list_fixtures() -> impl IntoResponse {
 
 async fn validate_invoice(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     body: Bytes,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     let req: ValidateBody = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(err) => {
             return error_response(
                 LedgerError::InvalidInput(format!("invalid JSON body: {err}")),
-                &trace_ctx.trace_id,
+                &child.trace_id,
             );
         }
     };
@@ -405,25 +410,25 @@ async fn validate_invoice(
             &req.payload,
             req.commit_to_ledger,
             req.idempotency_key,
-            &trace_ctx,
+            &child,
         )
         .await
     {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
         Err(LedgerError::WarmingUp { phase }) => warming_response(phase),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }
 
 async fn list_traces(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(trace_ctx): Extension<TraceContext>,
     Query(query): Query<TracesQuery>,
 ) -> Response {
-    let trace_ctx = trace_from_headers(&headers);
+    let child = trace_ctx.child();
     let limit = query.limit.unwrap_or(100);
     match state.store.list_traces(limit).await {
         Ok(spans) => (StatusCode::OK, Json(spans)).into_response(),
-        Err(err) => error_response(err, &trace_ctx.trace_id),
+        Err(err) => error_response(err, &child.trace_id),
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tokio::sync::RwLock;
 
 use crate::domain::accounting::{AccountBalance, fold_balances, validate_lines};
@@ -32,6 +32,9 @@ struct MemOutbox {
     topic: String,
     payload: OutboxEventPayload,
     published: bool,
+    dead_letter: bool,
+    attempts: u32,
+    next_attempt_at: DateTime<Utc>,
     kafka_offset: Option<i64>,
 }
 
@@ -194,6 +197,9 @@ impl LedgerStore for InMemoryStore {
             topic: topic.to_string(),
             payload,
             published: false,
+            dead_letter: false,
+            attempts: 0,
+            next_attempt_at: Utc::now(),
             kafka_offset: None,
         });
 
@@ -444,11 +450,12 @@ impl LedgerStore for InMemoryStore {
     }
 
     async fn fetch_pending_outbox(&self, limit: usize) -> Result<Vec<OutboxRow>, LedgerError> {
+        let now = Utc::now();
         let guard = self.inner.read().await;
         let rows = guard
             .outbox
             .iter()
-            .filter(|o| !o.published)
+            .filter(|o| !o.published && !o.dead_letter && o.next_attempt_at <= now)
             .take(limit.max(1))
             .map(|o| OutboxRow {
                 id: o.id,
@@ -472,6 +479,20 @@ impl LedgerStore for InMemoryStore {
         }
         if let Some(entry) = guard.entries.iter_mut().find(|e| e.seq == entry_seq) {
             entry.kafka_offset = Some(kafka_offset);
+        }
+        Ok(())
+    }
+
+    async fn mark_outbox_retry(&self, entry_seq: u64, _error_msg: &str) -> Result<(), LedgerError> {
+        let mut guard = self.inner.write().await;
+        if let Some(ob) = guard.outbox.iter_mut().find(|o| o.entry_seq == entry_seq) {
+            ob.attempts = ob.attempts.saturating_add(1);
+            if ob.attempts >= 5 {
+                ob.dead_letter = true;
+            } else {
+                let backoff_secs = 1i64 << (ob.attempts - 1).min(5);
+                ob.next_attempt_at = Utc::now() + chrono::Duration::seconds(backoff_secs);
+            }
         }
         Ok(())
     }

@@ -160,6 +160,10 @@ fn extract_metadata(canonical_json: &str) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))
 }
 
+fn to_pg_i64(val: u64, field: &str) -> Result<i64, LedgerError> {
+    i64::try_from(val).map_err(|_| LedgerError::InvalidInput(format!("{field} exceeds i64::MAX")))
+}
+
 #[async_trait]
 impl LedgerStore for PostgresStore {
     async fn append_entry(
@@ -356,6 +360,7 @@ impl LedgerStore for PostgresStore {
     }
 
     async fn get_entry(&self, seq: u64) -> Result<LedgerEntry, LedgerError> {
+        let seq_i64 = to_pg_i64(seq, "seq")?;
         let rows = sqlx::query(
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
@@ -363,7 +368,7 @@ impl LedgerStore for PostgresStore {
              LEFT JOIN outbox_events o ON o.entry_seq = e.seq
              WHERE e.seq = $1",
         )
-        .bind(seq as i64)
+        .bind(seq_i64)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| LedgerError::Storage(format!("get_entry failed: {e}")))?;
@@ -383,6 +388,7 @@ impl LedgerStore for PostgresStore {
         let (head_seq, _) = self.head_state().await?;
 
         let rows = if let Some(before) = before_seq {
+            let before_i64 = to_pg_i64(before, "before_seq")?;
             sqlx::query(
                 "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                         e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
@@ -392,7 +398,7 @@ impl LedgerStore for PostgresStore {
                  ORDER BY e.seq DESC
                  LIMIT $2",
             )
-            .bind(before as i64)
+            .bind(before_i64)
             .bind(cap)
             .fetch_all(&self.pool)
             .await
@@ -501,7 +507,10 @@ impl LedgerStore for PostgresStore {
             return Err(LedgerError::EmptyLedger);
         }
 
-        let seq_i64 = target_seq.unwrap_or(head_seq as u64) as i64;
+        let seq_i64 = match target_seq {
+            Some(s) => to_pg_i64(s, "target_seq")?,
+            None => head_seq,
+        };
         let row =
             sqlx::query("SELECT canonical_json, entry_hash FROM audit_entries WHERE seq = $1")
                 .bind(seq_i64)
@@ -629,6 +638,8 @@ impl LedgerStore for PostgresStore {
                 "from_seq must be >= 1 and <= to_seq".to_string(),
             ));
         }
+        let from_i64 = to_pg_i64(from_seq, "from_seq")?;
+        let to_i64 = to_pg_i64(to_seq, "to_seq")?;
         let rows = sqlx::query(
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
@@ -637,8 +648,8 @@ impl LedgerStore for PostgresStore {
              WHERE e.seq BETWEEN $1 AND $2
              ORDER BY e.seq ASC",
         )
-        .bind(from_seq as i64)
-        .bind(to_seq as i64)
+        .bind(from_i64)
+        .bind(to_i64)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| LedgerError::Storage(format!("replay_by_seq failed: {e}")))?;
@@ -760,7 +771,7 @@ impl LedgerStore for PostgresStore {
         let rows = sqlx::query(
             "SELECT id, entry_seq, topic, payload
              FROM outbox_events
-             WHERE status = 'PENDING'
+             WHERE status = 'PENDING' AND next_attempt_at <= NOW()
              ORDER BY entry_seq ASC
              LIMIT $1",
         )
@@ -801,16 +812,36 @@ impl LedgerStore for PostgresStore {
         entry_seq: u64,
         kafka_offset: i64,
     ) -> Result<(), LedgerError> {
+        let seq_i64 = to_pg_i64(entry_seq, "entry_seq")?;
         sqlx::query(
             "UPDATE outbox_events
              SET status = 'PUBLISHED', kafka_offset = $1, published_at = now()
              WHERE entry_seq = $2",
         )
         .bind(kafka_offset)
-        .bind(entry_seq as i64)
+        .bind(seq_i64)
         .execute(&self.pool)
         .await
         .map_err(|e| LedgerError::Storage(format!("mark_outbox_published failed: {e}")))?;
+        Ok(())
+    }
+
+    async fn mark_outbox_retry(&self, entry_seq: u64, _error_msg: &str) -> Result<(), LedgerError> {
+        let seq_i64 = to_pg_i64(entry_seq, "entry_seq")?;
+        sqlx::query(
+            "UPDATE outbox_events
+             SET attempts = attempts + 1,
+                 status = CASE WHEN attempts + 1 >= 5 THEN 'DEAD_LETTER' ELSE 'PENDING' END,
+                 next_attempt_at = CASE
+                     WHEN attempts + 1 >= 5 THEN next_attempt_at
+                     ELSE NOW() + ((1 << LEAST(attempts, 5)) * INTERVAL '1 second')
+                 END
+             WHERE entry_seq = $1",
+        )
+        .bind(seq_i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| LedgerError::Storage(format!("mark_outbox_retry failed: {e}")))?;
         Ok(())
     }
 
@@ -825,9 +856,11 @@ impl LedgerStore for PostgresStore {
         }
         let span = tail_count.max(1);
         let rehydrate_start_seq = head_seq.saturating_sub(span - 1).max(1);
+        let start_i64 = to_pg_i64(rehydrate_start_seq, "rehydrate_start_seq")?;
+        let span_i64 = to_pg_i64(span, "tail_count")?;
 
         sqlx::query("UPDATE outbox_events SET kafka_offset = NULL WHERE entry_seq < $1")
-            .bind(rehydrate_start_seq as i64)
+            .bind(start_i64)
             .execute(&self.pool)
             .await
             .map_err(|e| LedgerError::Storage(format!("clear stale kafka_offset failed: {e}")))?;
@@ -840,7 +873,7 @@ impl LedgerStore for PostgresStore {
              ORDER BY e.seq DESC
              LIMIT $1",
         )
-        .bind(span as i64)
+        .bind(span_i64)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| LedgerError::Storage(format!("read tail entries failed: {e}")))?;
@@ -848,10 +881,11 @@ impl LedgerStore for PostgresStore {
         let mut entries = self.hydrate_entries(rows).await?;
         entries.reverse(); // seq ASC
 
-        let out = entries
-            .into_iter()
-            .map(|e| OutboxRow {
-                id: e.seq as i64,
+        let mut out = Vec::with_capacity(entries.len());
+        for e in entries {
+            let id = to_pg_i64(e.seq, "seq")?;
+            out.push(OutboxRow {
+                id,
                 entry_seq: e.seq,
                 topic: topic.to_string(),
                 payload: OutboxEventPayload {
@@ -867,8 +901,8 @@ impl LedgerStore for PostgresStore {
                     metadata: e.metadata,
                     traceparent: None,
                 },
-            })
-            .collect();
+            });
+        }
 
         Ok(out)
     }

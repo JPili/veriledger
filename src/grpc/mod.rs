@@ -5,13 +5,13 @@ pub mod proto {
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::Utc;
 use tonic::metadata::MetadataValue;
 use tonic::{Request, Response, Status};
 
 use crate::domain::AppendEntryInput;
 use crate::domain::accounting::{AccountBalance, Direction, EntryLine};
 use crate::error::LedgerError;
+use crate::telemetry::now_unix_ns;
 use crate::telemetry::traceparent::TraceContext;
 use crate::{AppReadiness, AppState};
 use proto::ledger_service_server::LedgerService;
@@ -240,7 +240,7 @@ impl LedgerService for LedgerGrpcService {
         request: Request<ReplayRequest>,
     ) -> Result<Response<ReplayResponse>, Status> {
         let trace_ctx = extract_trace_ctx(&request);
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
         let range = request
             .into_inner()
@@ -263,8 +263,8 @@ impl LedgerService for LedgerGrpcService {
             "grpc.replay",
             "SERVER",
             if result.is_ok() { "OK" } else { "ERROR" },
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({}),
         );
 
@@ -487,7 +487,7 @@ impl VeriLedgerService for LedgerGrpcService {
         request: Request<VerifyIntegrityRequest>,
     ) -> Result<Response<VerifyIntegrityResponse>, Status> {
         let trace_ctx = extract_trace_ctx(&request);
-        let start_ms = Utc::now().timestamp_millis();
+        let start_ns = now_unix_ns();
         let timer = Instant::now();
 
         self.state
@@ -507,8 +507,8 @@ impl VeriLedgerService for LedgerGrpcService {
             "grpc.verify_integrity",
             "SERVER",
             if res.is_ok() { "OK" } else { "ERROR" },
-            start_ms,
-            timer.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(timer.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({ "action_id": action_id }),
         );
 

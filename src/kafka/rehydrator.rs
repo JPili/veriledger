@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
@@ -10,8 +9,8 @@ use crate::kafka::EventStream;
 use crate::kafka::karapace::KarapaceClient;
 use crate::kafka::producer::publish_outbox_row;
 use crate::storage::LedgerStore;
-use crate::telemetry::TelemetryHub;
 use crate::telemetry::traceparent::TraceContext;
+use crate::telemetry::{TelemetryHub, now_unix_ns};
 
 pub const TAIL_REHYDRATE_COUNT: u64 = 50;
 
@@ -29,7 +28,7 @@ pub async fn rehydrate_tail_if_empty(
         return Ok(0);
     }
 
-    let start_ms = Utc::now().timestamp_millis();
+    let start_ns = now_unix_ns();
     let started = std::time::Instant::now();
 
     let rows = store
@@ -50,8 +49,8 @@ pub async fn rehydrate_tail_if_empty(
             "kafka.tail_rehydrate",
             "INTERNAL",
             "OK",
-            start_ms,
-            started.elapsed().as_micros() as i64,
+            start_ns,
+            i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({
                 "topic": topic,
                 "rehydrated_count": rehydrated_count,

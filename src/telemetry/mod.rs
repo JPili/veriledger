@@ -3,7 +3,7 @@ pub mod ring_buffer;
 pub mod traceparent;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
 use tokio::sync::mpsc;
@@ -16,6 +16,13 @@ use ring_buffer::SpanRecord;
 use traceparent::{TraceContext, redact_attributes};
 
 pub const SPAN_CHANNEL_CAPACITY: usize = 512;
+
+pub fn now_unix_ns() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 
 #[derive(Clone)]
 pub struct TelemetryHub {
@@ -98,8 +105,8 @@ impl TelemetryHub {
         name: &str,
         span_kind: &str,
         status_code: &str,
-        start_unix_ms: i64,
-        duration_us: i64,
+        start_time_ns: i64,
+        duration_ns: i64,
         attributes: serde_json::Value,
     ) {
         let mut attrs = redact_attributes(attributes);
@@ -117,8 +124,8 @@ impl TelemetryHub {
             service_name: self.service_name.clone(),
             status_code: status_code.to_string(),
             attributes: attrs,
-            start_time_ns: start_unix_ms.max(0).saturating_mul(1_000_000),
-            duration_ns: duration_us.max(0).saturating_mul(1_000),
+            start_time_ns: start_time_ns.max(0),
+            duration_ns: duration_ns.max(0),
             created_at: format_timestamp_utc(Utc::now()),
         };
         let _ = self.sender.try_send(span);

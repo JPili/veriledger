@@ -83,6 +83,8 @@ pub trait LedgerStore: Send + Sync {
         kafka_offset: i64,
     ) -> Result<(), LedgerError>;
 
+    async fn mark_outbox_retry(&self, entry_seq: u64, error_msg: &str) -> Result<(), LedgerError>;
+
     async fn prepare_rehydration(
         &self,
         tail_count: u64,

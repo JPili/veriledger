@@ -47,11 +47,24 @@ impl OutboxRelay {
             }
             let batch_len = batch.len();
             for row in batch {
-                let offset = publish_outbox_row(&*self.broker, &self.karapace, &row).await?;
-                self.store
-                    .mark_outbox_published(row.entry_seq, offset)
-                    .await?;
-                total_published += 1;
+                match publish_outbox_row(&*self.broker, &self.karapace, &row).await {
+                    Ok(offset) => {
+                        self.store
+                            .mark_outbox_published(row.entry_seq, offset)
+                            .await?;
+                        total_published += 1;
+                    }
+                    Err(err) => {
+                        warn!(
+                            entry_seq = row.entry_seq,
+                            error = %err,
+                            "outbox publish failed; scheduling retry"
+                        );
+                        self.store
+                            .mark_outbox_retry(row.entry_seq, &err.to_string())
+                            .await?;
+                    }
+                }
             }
             if batch_len < OUTBOX_POLL_BATCH {
                 break;

@@ -374,11 +374,27 @@ async fn rest_append_tamper_lock_reset_replay_and_redaction_flow() {
 
     let otlp_json = build_otlp_payload("veriledger", &spans).to_string();
     assert!(!otlp_json.contains("super-secret-token"));
-    assert!(
-        spans
-            .iter()
-            .all(|s| !s.name.is_empty() && s.duration_ns >= 0)
-    );
+    assert!(spans.iter().all(|s| !s.name.is_empty()
+        && s.start_time_ns > 1_000_000_000_000_000_000
+        && s.duration_ns >= 0));
+
+    // Verify W3C traceparent continuity: HTTP span and child ledger.append_entry span share trace_id + parent_span_id link
+    let http_append = spans
+        .iter()
+        .find(|s| {
+            s.name == "HTTP POST /api/v1/entries"
+                && s.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+        })
+        .expect("HTTP POST /api/v1/entries span present");
+    assert_eq!(http_append.parent_span_id, "00f067aa0ba902b7");
+
+    let ledger_append = spans
+        .iter()
+        .find(|s| {
+            s.name == "ledger.append_entry" && s.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+        })
+        .expect("child ledger.append_entry span present with matching trace_id");
+    assert_eq!(ledger_append.parent_span_id, http_append.span_id);
 }
 
 #[tokio::test]

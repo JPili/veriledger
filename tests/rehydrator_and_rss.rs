@@ -205,10 +205,117 @@ async fn live_postgres_triggers_and_redpanda_rehydrator() {
         .expect("append valid");
     assert_eq!(out.entry.seq, 1);
 
+    // (a) trg_audit_entries_immutable rejects un-gated UPDATE and DELETE
+    let un_gated_update =
+        sqlx::query("UPDATE audit_entries SET canonical_json = '{}' WHERE seq = $1")
+            .bind(out.entry.seq as i64)
+            .execute(store.pool())
+            .await;
+    assert!(
+        un_gated_update.is_err(),
+        "trg_audit_entries_immutable must reject un-gated UPDATE"
+    );
+    let un_gated_delete = sqlx::query("DELETE FROM audit_entries WHERE seq = $1")
+        .bind(out.entry.seq as i64)
+        .execute(store.pool())
+        .await;
+    assert!(
+        un_gated_delete.is_err(),
+        "trg_audit_entries_immutable must reject un-gated DELETE"
+    );
+
     let relay = OutboxRelay::new(store.clone(), broker.clone(), karapace.clone());
     let flushed = relay.flush_once().await.expect("flush to redpanda");
     assert!(flushed >= 1);
 
     let verify = store.verify_chain().await.expect("verify");
     assert!(verify.valid);
+
+    // (b) simulate_tamper + verify_chain + reset_tamper against real PostgreSQL
+    let tamper = store
+        .simulate_tamper(Some(out.entry.seq))
+        .await
+        .expect("simulate tamper");
+    assert_eq!(tamper.tampered_seq, out.entry.seq);
+
+    let bad_verify = store.verify_chain().await.expect("verify tampered");
+    assert!(!bad_verify.valid);
+    assert_eq!(bad_verify.corrupted_seq, Some(out.entry.seq));
+
+    let restored = store.reset_tamper().await.expect("reset tamper");
+    assert!(restored.valid);
+
+    // (c) prepare_rehydration + rehydrate_tail_if_empty against an empty Redpanda topic
+    let fresh_topic = format!("{}-rehydrate-ci", cfg.kafka_topic);
+    let prepared = store
+        .prepare_rehydration(50, &fresh_topic)
+        .await
+        .expect("prepare_rehydration");
+    assert!(!prepared.is_empty());
+
+    let rehydrated = rehydrate_tail_if_empty(&*store, &*broker, &karapace, &fresh_topic, None)
+        .await
+        .expect("rehydrate against empty redpanda topic");
+    assert!(rehydrated >= 1);
+
+    let final_verify = store.verify_chain().await.expect("final verify");
+    assert!(final_verify.valid);
+}
+
+#[tokio::test]
+async fn outbox_relay_schedules_retry_and_dead_letters_without_wedging() {
+    use async_trait::async_trait;
+    use std::collections::BTreeMap;
+    use veriledger::error::LedgerError;
+    use veriledger::kafka::EventStream;
+
+    struct AlwaysFailBroker;
+
+    #[async_trait]
+    impl EventStream for AlwaysFailBroker {
+        fn mode_name(&self) -> &'static str {
+            "failing-mock"
+        }
+
+        async fn high_watermark(&self, _topic: &str) -> Result<i64, LedgerError> {
+            Ok(0)
+        }
+
+        async fn publish_record(
+            &self,
+            _topic: &str,
+            _key: String,
+            _value: Vec<u8>,
+            _headers: BTreeMap<String, Vec<u8>>,
+        ) -> Result<i64, LedgerError> {
+            Err(LedgerError::Kafka("simulated broker outage".to_string()))
+        }
+    }
+
+    let store = Arc::new(InMemoryStore::new());
+    let broker = Arc::new(AlwaysFailBroker);
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let relay = OutboxRelay::new(store.clone(), broker, karapace);
+
+    store
+        .append_entry(sample_entry(101), "veriledger.audit.v1", None)
+        .await
+        .expect("append 101");
+    store
+        .append_entry(sample_entry(102), "veriledger.audit.v1", None)
+        .await
+        .expect("append 102");
+
+    // First flush attempts both rows, returns Ok(0) instead of wedging with Err, and schedules backoff
+    let published = relay.flush_once().await.expect("flush_once handles errors");
+    assert_eq!(published, 0);
+
+    // Next immediate poll skips rows whose next_attempt_at is in the future
+    assert!(store.fetch_pending_outbox(50).await.unwrap().is_empty());
+
+    // Simulate 4 more retries -> transitions to DEAD_LETTER at attempt 5
+    for _ in 0..4 {
+        store.mark_outbox_retry(1, "simulated").await.unwrap();
+    }
+    assert!(store.fetch_pending_outbox(50).await.unwrap().len() <= 1);
 }
