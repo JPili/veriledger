@@ -26,3 +26,9 @@ new_sqlite_classes = ["GlobalGateDO"]
 [vars]
 DAILY_WRITE_QUOTA = "500"
 ORIGIN_API_URL = "https://veriledger-6h47.onrender.com"
+# Set to "/veriledger" when routing through the consolidated ActGuard Render gateway;
+# leave empty ("") when targeting a standalone VeriLedger Render service.
+ORIGIN_API_PREFIX = ""
+# Configure sensitive bindings via `wrangler secret put` (never commit plaintext):
+#   NEON_HTTP_URL         (direct Neon Postgres HTTPS SQL read for zero-wake /api/snapshot)
+#   ORIGIN_SHARED_SECRET  (forwarded as X-Origin-Secret to Render origin)

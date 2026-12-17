@@ -19,7 +19,8 @@ web/playwright-report/
 web/test-results/
 edge/.wrangler/
 
-# OS / Editor
+# OS / Editor / Local Design Tooling
+.impeccable/
 .DS_Store
 *.swp
 *.swo

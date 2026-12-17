@@ -2,6 +2,7 @@
 
 import React from "react";
 import {
+  ExternalLink,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -52,6 +53,43 @@ export function OperationalHeader({
 
   return (
     <header className="obsidian-bar">
+      <nav
+        className="suite-strip"
+        aria-label="Distributed suite consoles"
+        data-testid="suite-nav"
+      >
+        <div className="suite-strip-inner">
+          <span className="suite-strip-label">Suite Consoles</span>
+          <div className="suite-strip-links">
+            <a
+              className="suite-link"
+              href="https://actguard-console.basespan.workers.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>ActGuard Console</span>
+              <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+            </a>
+            <a
+              className="suite-link suite-link--active"
+              href="https://veriledger-edge.basespan.workers.dev"
+              aria-current="page"
+            >
+              <span>VeriLedger Explorer</span>
+            </a>
+            <a
+              className="suite-link"
+              href="https://actguard-infra-chaos-edge.basespan.workers.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>Chaos &amp; Trace Bench</span>
+              <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </nav>
+
       <div className="obsidian-inner">
         <div className="brand-cluster">
           <div className="brand-mark" aria-hidden="true">

@@ -8,6 +8,7 @@ interface WarmingBannerProps {
   countdownMs: number;
   initialMs: number;
   retryAttempt: number;
+  endpoint?: string;
   onRetryNow: () => void;
 }
 
@@ -16,6 +17,7 @@ export function WarmingBanner({
   countdownMs,
   initialMs,
   retryAttempt,
+  endpoint,
   onRetryNow,
 }: WarmingBannerProps) {
   const secondsRemaining = Math.max(0.1, countdownMs / 1000).toFixed(1);
@@ -39,8 +41,16 @@ export function WarmingBanner({
           </span>
           <Clock size={15} strokeWidth={2} aria-hidden="true" />
           <span>
-            <strong>Origin warming up ({phase})</strong> · Hydrating PostgreSQL
-            ledger &amp; Kafka tail. Retry #{retryAttempt + 1} in{" "}
+            <strong>Origin warming up ({phase})</strong> ·{" "}
+            {endpoint ? (
+              <>
+                Waking compute backend for{" "}
+                <span className="mono">{endpoint}</span>.
+              </>
+            ) : (
+              "Hydrating PostgreSQL ledger & Kafka tail."
+            )}{" "}
+            Retry #{retryAttempt + 1} in{" "}
             <span className="mono">{secondsRemaining}s</span>.
           </span>
         </span>

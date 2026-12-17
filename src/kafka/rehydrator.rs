@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use tracing::{info, warn};
 
 use crate::error::LedgerError;
@@ -69,7 +69,20 @@ pub async fn rehydrate_tail_if_empty(
     Ok(rehydrated_count)
 }
 
+pub async fn rehydrate_tail_if_empty_locked(
+    publish_lock: &Mutex<()>,
+    store: &dyn LedgerStore,
+    broker: &dyn EventStream,
+    karapace: &KarapaceClient,
+    topic: &str,
+    telemetry: Option<&TelemetryHub>,
+) -> Result<u64, LedgerError> {
+    let _guard = publish_lock.lock().await;
+    rehydrate_tail_if_empty(store, broker, karapace, topic, telemetry).await
+}
+
 pub fn spawn_rehydrator_heartbeat(
+    publish_lock: Arc<Mutex<()>>,
     store: Arc<dyn LedgerStore>,
     broker: Arc<dyn EventStream>,
     karapace: Arc<KarapaceClient>,
@@ -86,7 +99,8 @@ pub fn spawn_rehydrator_heartbeat(
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
-                    if let Err(err) = rehydrate_tail_if_empty(
+                    if let Err(err) = rehydrate_tail_if_empty_locked(
+                        &publish_lock,
                         &*store,
                         &*broker,
                         &karapace,

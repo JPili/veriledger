@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Mutex, Notify, watch};
 use tracing::warn;
 
 use crate::error::LedgerError;
@@ -18,6 +18,7 @@ pub struct OutboxRelay {
     broker: Arc<dyn EventStream>,
     karapace: Arc<KarapaceClient>,
     wakeup: Arc<Notify>,
+    publish_lock: Arc<Mutex<()>>,
 }
 
 impl OutboxRelay {
@@ -26,12 +27,26 @@ impl OutboxRelay {
         broker: Arc<dyn EventStream>,
         karapace: Arc<KarapaceClient>,
     ) -> Self {
+        Self::with_publish_lock(store, broker, karapace, Arc::new(Mutex::new(())))
+    }
+
+    pub fn with_publish_lock(
+        store: Arc<dyn LedgerStore>,
+        broker: Arc<dyn EventStream>,
+        karapace: Arc<KarapaceClient>,
+        publish_lock: Arc<Mutex<()>>,
+    ) -> Self {
         Self {
             store,
             broker,
             karapace,
             wakeup: Arc::new(Notify::new()),
+            publish_lock,
         }
+    }
+
+    pub fn publish_lock(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.publish_lock)
     }
 
     pub fn notify_pending(&self) {
@@ -39,6 +54,7 @@ impl OutboxRelay {
     }
 
     pub async fn flush_once(&self) -> Result<usize, LedgerError> {
+        let _guard = self.publish_lock.lock().await;
         let mut total_published = 0usize;
         loop {
             let batch = self.store.fetch_pending_outbox(OUTBOX_POLL_BATCH).await?;

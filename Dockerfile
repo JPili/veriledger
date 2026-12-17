@@ -32,13 +32,13 @@ RUN CC_x86_64_unknown_linux_musl=musl-gcc \
     cargo build --release --locked --target x86_64-unknown-linux-musl --bin veriledger \
     && strip /app/target/x86_64-unknown-linux-musl/release/veriledger
 
-# Stage 3: Minimal non-root static distroless runtime (zero libc6 / zero shell)
+# Stage 3: Minimal non-root static distroless runtime (zero libc6 / zero shell / <25 MB)
+# Binary is installed at /veriledger so downstream consolidated builds can cleanly:
+#   COPY --from=ghcr.io/jpili/veriledger:latest /veriledger /veriledger
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /app
 
-COPY --from=rust-builder /app/target/x86_64-unknown-linux-musl/release/veriledger /app/veriledger
-COPY --from=rust-builder /app/migrations /app/migrations
-COPY --from=rust-builder /app/fixtures /app/fixtures
+COPY --from=rust-builder /app/target/x86_64-unknown-linux-musl/release/veriledger /veriledger
 COPY --from=web-builder /app/web/out /app/static
 
 USER nonroot
@@ -50,4 +50,4 @@ ENV RUST_LOG=info
 
 EXPOSE 8081 50051
 
-ENTRYPOINT ["/app/veriledger"]
+ENTRYPOINT ["/veriledger"]

@@ -196,6 +196,66 @@ a {
   z-index: 30;
 }
 
+.suite-strip {
+  border-bottom: 1px solid var(--color-obsidian-border);
+  background-color: var(--color-obsidian);
+}
+
+.suite-strip-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 6px var(--space-5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.suite-strip-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-ink-obsidian-secondary);
+  font-weight: 500;
+}
+
+.suite-strip-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.suite-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  color: var(--color-ink-obsidian-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.suite-link:hover {
+  background-color: var(--color-obsidian-hover);
+  border-color: var(--color-obsidian-border-hover);
+  color: var(--color-ink-on-obsidian);
+}
+
+.suite-link--active {
+  background-color: var(--color-obsidian-elevated);
+  border-color: var(--color-obsidian-border-hover);
+  color: var(--color-ink-on-obsidian);
+  font-weight: 600;
+}
+
 .obsidian-inner {
   max-width: 1440px;
   margin: 0 auto;
@@ -380,6 +440,7 @@ a {
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   min-width: 0;
+  overflow: hidden;
 }
 
 .sheet-header {
@@ -391,8 +452,8 @@ a {
   padding: var(--space-3) var(--space-4);
   background-color: var(--color-instrument);
   border-bottom: 1px solid var(--color-hairline);
-  border-top-left-radius: var(--radius-md);
-  border-top-right-radius: var(--radius-md);
+  border-top-left-radius: calc(var(--radius-md) - 1px);
+  border-top-right-radius: calc(var(--radius-md) - 1px);
 }
 
 .sheet-heading {
@@ -1422,6 +1483,10 @@ a {
     padding: var(--space-3);
   }
 
+  .suite-strip-inner {
+    padding: var(--space-2) var(--space-3);
+  }
+
   .workspace {
     padding: var(--space-3);
     gap: var(--space-5);
@@ -1480,6 +1545,7 @@ a {
   .btn,
   .btn-compact,
   .btn-obsidian,
+  .suite-link,
   .snapshot-chip,
   .tab-btn,
   .field-input,

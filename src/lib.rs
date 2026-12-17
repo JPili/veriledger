@@ -72,6 +72,7 @@ pub struct AppState {
     pub kafka_topic: String,
     pub kafka_mode: String,
     pub service_name: String,
+    pub origin_shared_secret: Option<String>,
 }
 
 impl AppState {
@@ -98,6 +99,7 @@ impl AppState {
             kafka_topic,
             kafka_mode,
             service_name: "veriledger".to_string(),
+            origin_shared_secret: None,
         })
     }
 

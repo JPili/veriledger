@@ -28,6 +28,7 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const [loadingTrace, setLoadingTrace] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
+  const optionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     setSpans(initialSpans);
@@ -189,7 +190,7 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
             aria-label="Trace spans"
             data-testid="trace-waterfall-table"
           >
-            {traceSpans.map((span) => {
+            {traceSpans.map((span, idx) => {
               const startNs = parseNsBigInt(span.start_time_ns);
               const durNs = parseNsBigInt(span.duration_ns);
               const offsetNs = startNs > minStartNs ? startNs - minStartNs : 0n;
@@ -210,11 +211,32 @@ export function TraceWaterfall({ initialSpans }: TraceWaterfallProps) {
               return (
                 <button
                   key={`${span.seq_id}-${span.span_id}`}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
                   className="waterfall-row"
                   onClick={() => setSelectedSpanId(span.span_id)}
+                  onKeyDown={(e) => {
+                    let nextIdx: number | null = null;
+                    if (e.key === "ArrowDown") {
+                      nextIdx = (idx + 1) % traceSpans.length;
+                    } else if (e.key === "ArrowUp") {
+                      nextIdx = (idx - 1 + traceSpans.length) % traceSpans.length;
+                    } else if (e.key === "Home") {
+                      nextIdx = 0;
+                    } else if (e.key === "End") {
+                      nextIdx = traceSpans.length - 1;
+                    }
+                    if (nextIdx !== null) {
+                      e.preventDefault();
+                      setSelectedSpanId(traceSpans[nextIdx].span_id);
+                      optionRefs.current[nextIdx]?.focus();
+                    }
+                  }}
                   data-testid={`span-row-${span.span_id}`}
                 >
                   <div

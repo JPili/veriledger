@@ -9,8 +9,8 @@ build:
 
 test:
 	cargo test --all-targets
-	cd web && npx tsc --noEmit --strict
-	cd edge && npx tsc --noEmit --strict
+	cd web && npx tsc --noEmit --strict && npm test
+	cd edge && npx tsc --noEmit --strict && npm test
 
 lint:
 	cargo fmt --check

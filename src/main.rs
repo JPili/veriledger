@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::sync::{RwLock, watch};
+use tokio::sync::{Mutex, RwLock, watch};
 use tonic::transport::Server as TonicServer;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -12,7 +12,7 @@ use veriledger::grpc::proto::ledger_service_server::LedgerServiceServer;
 use veriledger::grpc::proto::veri_ledger_service_server::VeriLedgerServiceServer;
 use veriledger::kafka::karapace::KarapaceClient;
 use veriledger::kafka::producer::OutboxRelay;
-use veriledger::kafka::rehydrator::{rehydrate_tail_if_empty, spawn_rehydrator_heartbeat};
+use veriledger::kafka::rehydrator::{rehydrate_tail_if_empty_locked, spawn_rehydrator_heartbeat};
 use veriledger::kafka::{EventStream, MockKafkaBroker, RskafkaBroker};
 use veriledger::rest::build_router;
 use veriledger::storage::LedgerStore;
@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .max_blocking_threads(4)
         .enable_all()
         .build()?;
 
@@ -80,12 +81,13 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         shutdown_rx.clone(),
     );
 
-    let outbox_relay = OutboxRelay::new(
+    let publish_lock = Arc::new(Mutex::new(()));
+    let outbox_relay = OutboxRelay::with_publish_lock(
         Arc::clone(&store),
         Arc::clone(&broker),
         Arc::clone(&karapace),
+        Arc::clone(&publish_lock),
     );
-    let outbox_handle = outbox_relay.clone().spawn(shutdown_rx.clone());
 
     let readiness = Arc::new(RwLock::new(AppReadiness::WarmingUp {
         phase: "rehydrating".to_string(),
@@ -95,19 +97,24 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         store: Arc::clone(&store),
         broker: Arc::clone(&broker),
         karapace: Arc::clone(&karapace),
-        outbox_relay,
+        outbox_relay: outbox_relay.clone(),
         telemetry: telemetry.clone(),
         readiness: Arc::clone(&readiness),
         kafka_topic: cfg.kafka_topic.clone(),
         kafka_mode: broker.mode_name().to_string(),
         service_name: cfg.service_name.clone(),
+        origin_shared_secret: cfg.origin_shared_secret.clone(),
     });
 
-    // Startup rehydration in background so HTTP/gRPC immediately bind & serve 202 warming_up
+    // Startup rehydration runs before OutboxRelay starts polling so pending rows cannot
+    // bump Kafka HWM from 0 -> 1 before tail-50 rehydration completes.
     let warmup_state = Arc::clone(&state);
-    let mut warmup_shutdown = shutdown_rx.clone();
+    let warmup_lock = Arc::clone(&publish_lock);
+    let warmup_shutdown = shutdown_rx.clone();
+    let (ready_tx, mut ready_rx) = watch::channel(false);
     tokio::spawn(async move {
-        if let Err(err) = rehydrate_tail_if_empty(
+        if let Err(err) = rehydrate_tail_if_empty_locked(
+            &warmup_lock,
             &*warmup_state.store,
             &*warmup_state.broker,
             &warmup_state.karapace,
@@ -123,10 +130,34 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
             *guard = AppReadiness::Ready;
             info!("VeriLedger readiness switched to Ready");
         }
-        let _ = warmup_shutdown.changed().await;
+        let _ = ready_tx.send(true);
+    });
+
+    let mut outbox_shutdown = shutdown_rx.clone();
+    let outbox_handle = tokio::spawn(async move {
+        while !*ready_rx.borrow() && !*outbox_shutdown.borrow() {
+            tokio::select! {
+                res = ready_rx.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
+                res = outbox_shutdown.changed() => {
+                    if res.is_err() || *outbox_shutdown.borrow() {
+                        return;
+                    }
+                }
+            }
+        }
+        if *outbox_shutdown.borrow() {
+            return;
+        }
+        let inner = outbox_relay.spawn(outbox_shutdown);
+        let _ = inner.await;
     });
 
     let heartbeat_handle = spawn_rehydrator_heartbeat(
+        Arc::clone(&publish_lock),
         Arc::clone(&store),
         Arc::clone(&broker),
         Arc::clone(&karapace),

@@ -83,18 +83,20 @@ jobs:
           SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
         run: cargo test --all-targets -- --ignored
 
-      - name: Web TypeScript check & static export build
+      - name: Web TypeScript check, unit tests & static export build
         working-directory: web
         run: |
           npm ci
           npx tsc --noEmit --strict
+          npm test
           npm run build
 
-      - name: Edge Worker TypeScript check
+      - name: Edge Worker TypeScript check & unit tests
         working-directory: edge
         run: |
           npm ci
           npx tsc --noEmit --strict
+          npm test
 
       - name: Build veriledger binary & install Playwright Chromium
         run: |
@@ -158,7 +160,7 @@ jobs:
         run: cargo audit
 
       - name: Run gitleaks secret scan
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -202,8 +204,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Verify standalone /veriledger binary entrypoint contract
+        run: |
+          ENTRYPOINT=$(docker image inspect --format='{{json .Config.Entrypoint}}' veriledger:ci)
+          test "$ENTRYPOINT" = '["/veriledger"]'
+
       - name: Trivy vulnerability scan (fail on HIGH,CRITICAL)
-        uses: aquasecurity/trivy-action@v0.35.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: veriledger:ci
           format: table

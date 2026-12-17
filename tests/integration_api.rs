@@ -463,3 +463,101 @@ async fn actguard_veriledger_service_record_and_verify_integrity() {
     let _ = shutdown_tx.send(true);
     let _ = server_task.await;
 }
+
+#[tokio::test]
+async fn origin_shared_secret_protects_api_routes_and_exempts_healthz() {
+    let store: Arc<dyn LedgerStore> = Arc::new(InMemoryStore::new());
+    let broker: Arc<dyn EventStream> = Arc::new(MockKafkaBroker::new());
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (telemetry, _handle) = TelemetryHub::spawn(
+        Arc::clone(&store),
+        "veriledger-auth-test".to_string(),
+        None,
+        None,
+        shutdown_rx,
+    );
+
+    let outbox_relay = veriledger::kafka::producer::OutboxRelay::new(
+        Arc::clone(&store),
+        Arc::clone(&broker),
+        Arc::clone(&karapace),
+    );
+    let state = Arc::new(AppState {
+        store: Arc::clone(&store),
+        broker,
+        karapace,
+        outbox_relay,
+        telemetry,
+        readiness: Arc::new(tokio::sync::RwLock::new(AppReadiness::Ready)),
+        kafka_topic: "veriledger.audit.v1".to_string(),
+        kafka_mode: "mock".to_string(),
+        service_name: "veriledger-auth-test".to_string(),
+        origin_shared_secret: Some("edge-origin-secret-v1".to_string()),
+    });
+
+    let app = build_router(Arc::clone(&state), &[], None);
+
+    // /healthz remains accessible for Render/K8s probes without secret
+    let health = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+
+    // Missing secret on /api/snapshot -> 401
+    let missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/snapshot")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+
+    // Wrong secret -> 401
+    let wrong = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/snapshot")
+                .header("x-origin-secret", "wrong-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+    // Matching secret -> 200 OK
+    let ok = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/snapshot")
+                .header("x-origin-secret", "edge-origin-secret-v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+
+    // Confirm secret stays redacted in telemetry spans
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let _ = shutdown_tx.send(true);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let spans = state.store.list_traces(20).await.unwrap();
+    let serialized = serde_json::to_string(&spans).unwrap();
+    assert!(!serialized.contains("edge-origin-secret-v1"));
+    assert!(!serialized.contains("wrong-secret"));
+}

@@ -13,6 +13,67 @@ import type {
 } from "./types";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE || "").replace(/\/+$/, "");
+const MAX_WARMUP_RETRIES = 20;
+const DEFAULT_WARMUP_RETRY_MS = 3000;
+
+export interface OriginWarmupState {
+  active: boolean;
+  phase: string;
+  retryAfterMs: number;
+  attempt: number;
+  endpoint: string;
+}
+
+type WarmupListener = (state: OriginWarmupState) => void;
+
+const warmupListeners = new Set<WarmupListener>();
+const pendingRetryWakeups = new Set<() => void>();
+
+let currentWarmupState: OriginWarmupState = {
+  active: false,
+  phase: "",
+  retryAfterMs: 0,
+  attempt: 0,
+  endpoint: "",
+};
+
+function emitWarmupState(next: OriginWarmupState): void {
+  currentWarmupState = next;
+  for (const listener of warmupListeners) {
+    listener(next);
+  }
+}
+
+export function subscribeOriginWarmup(listener: WarmupListener): () => void {
+  warmupListeners.add(listener);
+  listener(currentWarmupState);
+  return () => {
+    warmupListeners.delete(listener);
+  };
+}
+
+export function triggerWarmupRetryNow(): void {
+  const wakeups = Array.from(pendingRetryWakeups);
+  pendingRetryWakeups.clear();
+  for (const wake of wakeups) {
+    wake();
+  }
+}
+
+function waitForWarmupRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      pendingRetryWakeups.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    pendingRetryWakeups.add(finish);
+  });
+}
 
 export class ApiClientError extends Error {
   status: number;
@@ -55,7 +116,7 @@ export function createTraceparent(): string {
   return `00-${randomHex(16)}-${randomHex(8)}-01`;
 }
 
-function parseJsonPreservingBigInts(text: string): unknown {
+export function parseJsonPreservingBigInts(text: string): unknown {
   const safeText = text.replace(
     /("(?:start_time_ns|duration_ns)"\s*:\s*)(-?\d{16,})(?=\s*[,}])/g,
     '$1"$2"'
@@ -63,79 +124,137 @@ function parseJsonPreservingBigInts(text: string): unknown {
   return JSON.parse(safeText);
 }
 
+function isMutatingMethod(method: string | undefined): boolean {
+  const upper = (method || "GET").toUpperCase();
+  return (
+    upper === "POST" ||
+    upper === "PUT" ||
+    upper === "PATCH" ||
+    upper === "DELETE"
+  );
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
-  options: { allowWarmingUp?: boolean } = {}
+  options: { allowWarmingUp?: boolean; maxWarmupRetries?: number } = {}
 ): Promise<{ status: number; data: T; traceId: string }> {
-  const headers = new Headers(init.headers);
-  const traceparent = createTraceparent();
-  headers.set("traceparent", traceparent);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
+  const maxRetries = options.maxWarmupRetries ?? MAX_WARMUP_RETRIES;
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    cache: "no-store",
-  });
-
-  const traceId =
-    response.headers.get("x-trace-id") || traceparent.split("-")[1];
-
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text.length > 0) {
-    try {
-      parsed = parseJsonPreservingBigInts(text);
-    } catch {
-      parsed = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const headers = new Headers(init.headers);
+    const traceparent = createTraceparent();
+    headers.set("traceparent", traceparent);
+    if ((init.body || isMutatingMethod(init.method)) && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
     }
-  }
 
-  const isWarmingPayload =
-    Boolean(parsed) &&
-    typeof parsed === "object" &&
-    "status" in (parsed as Record<string, unknown>) &&
-    (parsed as { status?: string }).status === "warming_up";
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+    });
 
-  if (response.status === 202 || isWarmingPayload) {
-    if (options.allowWarmingUp) {
-      return {
-        status: 202,
-        data: (parsed ?? {
-          status: "warming_up",
-          ready: false,
-          retry_after_ms: 1500,
-        }) as T,
-        traceId,
-      };
+    const traceId =
+      response.headers.get("x-trace-id") || traceparent.split("-")[1];
+
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text.length > 0) {
+      try {
+        parsed = parseJsonPreservingBigInts(text);
+      } catch {
+        parsed = null;
+      }
     }
-    throw new ApiClientError(
-      202,
-      "WARMING_UP",
-      "Origin service is warming up; retry shortly.",
-      traceId
-    );
+
+    const isWarmingPayload =
+      Boolean(parsed) &&
+      typeof parsed === "object" &&
+      "status" in (parsed as Record<string, unknown>) &&
+      (parsed as { status?: string }).status === "warming_up";
+
+    if (response.status === 202 || isWarmingPayload) {
+      const warming = (parsed ?? {}) as Partial<WarmingUpResponse>;
+      const retryAfterMs = Math.min(
+        5000,
+        Math.max(400, warming.retry_after_ms || DEFAULT_WARMUP_RETRY_MS)
+      );
+      const phase = warming.phase || "origin_waking";
+
+      if (options.allowWarmingUp) {
+        return {
+          status: 202,
+          data: {
+            status: "warming_up",
+            ready: false,
+            retry_after_ms: warming.retry_after_ms || DEFAULT_WARMUP_RETRY_MS,
+            phase,
+          } as T,
+          traceId,
+        };
+      }
+
+      if (attempt < maxRetries) {
+        emitWarmupState({
+          active: true,
+          phase,
+          retryAfterMs,
+          attempt,
+          endpoint: path.split("?")[0],
+        });
+        await waitForWarmupRetry(retryAfterMs);
+        continue;
+      }
+
+      emitWarmupState({
+        active: false,
+        phase: "",
+        retryAfterMs: 0,
+        attempt: 0,
+        endpoint: "",
+      });
+      throw new ApiClientError(
+        202,
+        "WARMING_UP",
+        "Origin service is still warming up; please retry shortly.",
+        traceId
+      );
+    }
+
+    if (currentWarmupState.active && !options.allowWarmingUp) {
+      emitWarmupState({
+        active: false,
+        phase: "",
+        retryAfterMs: 0,
+        attempt: 0,
+        endpoint: "",
+      });
+    }
+
+    if (!response.ok) {
+      const env = parsed as ApiErrorEnvelope | null;
+      throw new ApiClientError(
+        response.status,
+        env?.error?.code || `HTTP_${response.status}`,
+        env?.error?.message || `Request failed with HTTP ${response.status}`,
+        env?.trace_id || traceId,
+        env?.error?.retry_after_seconds
+      );
+    }
+
+    return {
+      status: response.status,
+      data: parsed as T,
+      traceId,
+    };
   }
 
-  if (!response.ok) {
-    const env = parsed as ApiErrorEnvelope | null;
-    throw new ApiClientError(
-      response.status,
-      env?.error?.code || `HTTP_${response.status}`,
-      env?.error?.message || `Request failed with HTTP ${response.status}`,
-      env?.trace_id || traceId,
-      env?.error?.retry_after_seconds
-    );
-  }
-
-  return {
-    status: response.status,
-    data: parsed as T,
-    traceId,
-  };
+  throw new ApiClientError(
+    202,
+    "WARMING_UP",
+    "Origin service is still warming up; please retry shortly."
+  );
 }
 
 export type SnapshotResult =
@@ -158,7 +277,7 @@ export async function fetchSnapshot(): Promise<SnapshotResult> {
       payload: {
         status: "warming_up",
         ready: false,
-        retry_after_ms: warming.retry_after_ms || 1500,
+        retry_after_ms: warming.retry_after_ms || DEFAULT_WARMUP_RETRY_MS,
         phase: warming.phase || "rehydrating",
       },
       traceId: res.traceId,

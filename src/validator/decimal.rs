@@ -169,11 +169,17 @@ pub fn multiply_qty_price(
         .ok_or_else(|| DecimalError::Overflow(format!("{qty_raw} * {price_raw}")))?;
 
     let divisor = 10i128.pow(qty_scale);
-    let rounded = if product >= 0 {
-        (product + divisor / 2) / divisor
+    let half = divisor / 2;
+    let adjusted = if product >= 0 {
+        product
+            .checked_add(half)
+            .ok_or_else(|| DecimalError::Overflow(format!("{qty_raw} * {price_raw}")))?
     } else {
-        (product - divisor / 2) / divisor
+        product
+            .checked_sub(half)
+            .ok_or_else(|| DecimalError::Overflow(format!("{qty_raw} * {price_raw}")))?
     };
+    let rounded = adjusted / divisor;
 
     i64::try_from(rounded).map_err(|_| DecimalError::Overflow(format!("{qty_raw} * {price_raw}")))
 }

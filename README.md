@@ -2,21 +2,35 @@
 
 Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, Peppol BIS 3.0 / EU ViDA / JP-PINT e-invoice validation, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
 
-**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + `GlobalGateDO` quota gate -> Rust backend on Render Free -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
+**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + direct HTTPS Neon Postgres snapshot reads + `GlobalGateDO` quota gate -> Rust backend on Render -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
+
+## Distributed Engineering Suite
+
+VeriLedger operates as the cryptographic audit ledger and e-invoicing compliance tier of a three-repository distributed systems suite:
+
+| Repository | Role | Runtime & Key Interfaces | Live Console (Zero-Login) |
+| :--- | :--- | :--- | :--- |
+| [JPili/actguard](https://github.com/JPili/actguard) | Bounded-autonomy execution firewall, policy/idempotency gateway, and consolidated PID 1 supervisor | Go 1.27 · REST/gRPC · Sole `0 */12 * * *` Kafka heartbeat cron | https://actguard-console.basespan.workers.dev |
+| **[JPili/veriledger](https://github.com/JPili/veriledger)** | Tamper-evident SHA-256 Merkle audit ledger, checked `i64` double-entry core, and Peppol / EU ViDA / JP-PINT validator | Rust (static musl) · `axum` `:8081` + `tonic` HTTP/2 gRPC `:50051` | https://veriledger-edge.basespan.workers.dev |
+| [JPili/actguard-infra-chaos](https://github.com/JPili/actguard-infra-chaos) | Chaos & exogenous evaluation bench, Helm v3 charts, `kind` pod-kill CI, OpenTofu (GCP/AWS), and consolidated container assembly | Python FastAPI chaos engine · Kubernetes / Helm / OpenTofu | https://actguard-infra-chaos-edge.basespan.workers.dev |
 
 ## Architecture
 
 ```
 Browser / Client
-   |  Static Explorer UI (web/out) + GET /api/snapshot (edge-cached 200 OK)
-   |  or 202 Accepted { "status": "warming_up" } during cold-start rehydration
+   |  Static Explorer UI (web/out)
+   |  GET /api/snapshot -> CF Edge Cache (15s TTL / 60s SWR)
+   |    ├─ Primary: direct HTTPS Neon Postgres read (<200ms, 0 Render wakes)
+   |    └─ Fallback: 2500ms-bounded origin fetch -> 202 warming_up + waitUntil wake
    v
-[Optional Edge Layer: Cloudflare Workers Static Assets + GlobalGateDO + ratelimits]
-   |
+Cloudflare Worker Edge (veriledger-edge)
+   |-- GlobalGateDO daily UTC quota + per-IP write rate limit
+   |-- Mutating guards: Sec-Fetch-Site / same-origin + 415 JSON-only + <=16 KB cap
+   |-- Optional ORIGIN_API_PREFIX (e.g. /veriledger) + X-Origin-Secret forwarding
    v
-VeriLedger Single Binary (Rust, Tokio worker_threads=2, ~18 MB idle / <= 45 MB RSS)
+VeriLedger Static Binary (/veriledger, Rust musl, Tokio worker_threads=2, sqlx max_conns=4, <=45 MB RSS)
    |
-   +-- axum REST/JSON + optional STATIC_DIR (:8081)
+   +-- axum REST/JSON + optional STATIC_DIR (:8081, optional X-Origin-Secret auth)
    |      |-- /healthz, /api/snapshot, /api/v1/entries, /api/v1/verify
    |      |-- /api/v1/simulate-tamper, /api/v1/replay, /api/v1/validate, /api/v1/traces
    |
@@ -29,9 +43,9 @@ VeriLedger Single Binary (Rust, Tokio worker_threads=2, ~18 MB idle / <= 45 MB R
    |      |-- Length-framed SHA-256 Merkle chain (prev_hash || seq || canonical_json || timestamp_utc)
    |      |-- Streaming Peppol BIS 3.0 / EU ViDA / JP-PINT XML & JSON validator
    |
-   +-- OutboxRelay + Tail-50 Re-Hydrator
-   |      |-- PostgreSQL 16 (ledger_state, audit_entries, audit_lines, outbox_events)
-   |      |-- rskafka + rustls -> Kafka / Redpanda (5-byte Karapace Schema Registry wire framing)
+   +-- OutboxRelay + Serialized Tail-50 Re-Hydrator
+   |      |-- PostgreSQL 16 (ledger_state, audit_entries, audit_lines, veriledger_outbox_events)
+   |      |-- rskafka + rustls (10s I/O timeouts) -> Kafka / Redpanda (5-byte Karapace framing)
    |
    +-- TelemetryHub (W3C traceparent, header redaction, 512-slot bounded channel)
           |-- Pure-HTTP OTLP/JSON -> OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces
@@ -49,6 +63,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
+The standalone `Dockerfile` compiles a static `x86_64-unknown-linux-musl` binary onto `gcr.io/distroless/static:nonroot` at `/veriledger` (`0` libc6 CVEs, `<25 MB` runtime image), allowing both standalone Kubernetes deployments and downstream consolidated images (`COPY --from=ghcr.io/jpili/veriledger:latest /veriledger /veriledger`).
+
 Open `http://127.0.0.1:8081` in a browser for the zero-login Explorer UI, or query the REST API directly:
 
 ```bash
@@ -64,11 +80,11 @@ When `DATABASE_URL` and `KAFKA_BROKERS` are unset, VeriLedger starts in determin
 cargo run
 ```
 
-To build and check the static Explorer UI (`web/`) and Cloudflare Worker (`edge/`) locally:
+To build and test the static Explorer UI (`web/`) and Cloudflare Worker (`edge/`) locally:
 
 ```bash
-cd web && npx tsc --noEmit --strict && npm run build
-cd ../edge && npx tsc --noEmit --strict
+cd web && npm run typecheck && npm test && npm run build
+cd ../edge && npm run typecheck && npm test
 ```
 
 ## Verification and Reproducible Benchmarks
@@ -99,7 +115,7 @@ make bench
 
 | Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
-| `/healthz` | `GET` | Readiness probe (`200 ok` or `202 warming_up` with `Cache-Control: no-store`) |
+| `/healthz` | `GET` | Readiness probe (`200 ok` or `202 warming_up` with `Cache-Control: no-store`; exempt from `X-Origin-Secret`) |
 | `/api/snapshot`, `/api/v1/snapshot` | `GET` | Edge-cacheable state snapshot (entries, balances, traces, fixtures) |
 | `/api/v1/entries` | `GET`, `POST` | Descending entry pagination (`limit`, `before_seq`) and idempotent append |
 | `/api/v1/verify` | `GET` | Genesis-to-head Merkle verification returning exact `corrupted_seq` on mismatch |
@@ -129,7 +145,7 @@ Six representative zero-PII synthetic fixtures live in `fixtures/invoices/`.
 
 ## Configuration and Architecture Decisions
 
-All runtime configuration variables (`HTTP_ADDR`, `GRPC_ADDR`, `DATABASE_URL`, `KAFKA_BROKERS`, `KAFKA_TLS`, `KAFKA_SASL_*`, `SCHEMA_REGISTRY_URL`, `OTEL_EXPORTER_OTLP_*`, `STATIC_DIR`, `ALLOWED_ORIGINS`, `RUST_LOG`) are documented in `.env.example`.
+All runtime configuration variables (`HTTP_ADDR`, `GRPC_ADDR`, `ORIGIN_SHARED_SECRET`, `VERILEDGER_DATABASE_URL`, `DATABASE_URL`, `KAFKA_BROKERS`, `KAFKA_TLS`, `KAFKA_SASL_*`, `SCHEMA_REGISTRY_URL`, `OTEL_EXPORTER_OTLP_*`, `STATIC_DIR`, `ALLOWED_ORIGINS`, `RUST_LOG`) are documented in `.env.example`, and edge routing/secret bindings (`ORIGIN_API_URL`, `ORIGIN_API_PREFIX`, `NEON_HTTP_URL`, `ORIGIN_SHARED_SECRET`) are documented in `edge/wrangler.toml`.
 
 Design tradeoffs and invariants are recorded in `docs/adr/`:
 

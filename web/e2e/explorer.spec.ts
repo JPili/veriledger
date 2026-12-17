@@ -58,6 +58,13 @@ test.describe("VeriLedger Explorer E2E", () => {
     await page.goto("/");
 
     await expect(page.getByTestId("readiness-chip")).toContainText("API READY");
+    await expect(page.getByTestId("suite-nav")).toBeVisible();
+    await expect(
+      page.getByTestId("suite-nav").getByRole("link", { name: "ActGuard Console" })
+    ).toHaveAttribute("href", "https://actguard-console.basespan.workers.dev");
+    await expect(
+      page.getByTestId("suite-nav").getByRole("link", { name: "Chaos & Trace Bench" })
+    ).toHaveAttribute("href", "https://actguard-infra-chaos-edge.basespan.workers.dev");
     await assertNoHorizontalOverflow(page);
 
     // Flow 1: Append double-entry & Verify Genesis-to-Head
@@ -126,6 +133,13 @@ test.describe("VeriLedger Explorer E2E", () => {
     await page.goto("/");
 
     await expect(page.getByTestId("readiness-chip")).toContainText("API READY");
+    await expect(page.getByTestId("suite-nav")).toBeVisible();
+    await expect(
+      page.getByTestId("suite-nav").getByRole("link", { name: "ActGuard Console" })
+    ).toHaveAttribute("href", "https://actguard-console.basespan.workers.dev");
+    await expect(
+      page.getByTestId("suite-nav").getByRole("link", { name: "Chaos & Trace Bench" })
+    ).toHaveAttribute("href", "https://actguard-infra-chaos-edge.basespan.workers.dev");
     await assertNoHorizontalOverflow(page);
 
     await page.getByTestId("tab-replay").click();

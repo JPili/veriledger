@@ -140,7 +140,12 @@ impl LedgerStore for InMemoryStore {
             return Err(LedgerError::TamperActive);
         }
 
-        let seq = guard.head_seq + 1;
+        let seq = guard
+            .head_seq
+            .checked_add(1)
+            .ok_or_else(|| LedgerError::IntegerOverflow {
+                currency: "SEQ".to_string(),
+            })?;
         let prev_hash = guard.head_hash.clone();
         let timestamp_utc = format_timestamp_utc(Utc::now());
         let entry_hash = compute_entry_hash(&prev_hash, seq, &canonical_json, &timestamp_utc);
@@ -162,7 +167,7 @@ impl LedgerStore for InMemoryStore {
         if guard.entries.len() >= MAX_IN_MEMORY_ENTRIES
             && let Some(evicted) = guard.entries.pop_front()
         {
-            guard.base_seq = evicted.seq + 1;
+            guard.base_seq = evicted.seq.saturating_add(1);
             guard.base_prev_hash = evicted.entry_hash;
             guard.idempotency.remove(&evicted.idempotency_key);
         }
@@ -174,7 +179,7 @@ impl LedgerStore for InMemoryStore {
             .insert(input.idempotency_key.clone(), (request_hash, seq));
 
         let outbox_id = guard.next_outbox_id;
-        guard.next_outbox_id += 1;
+        guard.next_outbox_id = guard.next_outbox_id.saturating_add(1);
         let payload = OutboxEventPayload {
             seq,
             idempotency_key: input.idempotency_key,
@@ -509,14 +514,19 @@ impl LedgerStore for InMemoryStore {
         let span = tail_count.max(1);
         let rehydrate_start_seq = guard.head_seq.saturating_sub(span - 1).max(1);
 
+        // Topic HWM is 0, so clear all stale offsets from the wiped Kafka generation.
         for entry in guard.entries.iter_mut() {
-            if entry.seq < rehydrate_start_seq {
-                entry.kafka_offset = None;
-            }
+            entry.kafka_offset = None;
         }
+        let now = Utc::now();
         for ob in guard.outbox.iter_mut() {
-            if ob.entry_seq < rehydrate_start_seq {
-                ob.kafka_offset = None;
+            ob.kafka_offset = None;
+            if ob.entry_seq >= rehydrate_start_seq {
+                ob.topic = topic.to_string();
+                ob.published = false;
+                ob.dead_letter = false;
+                ob.attempts = 0;
+                ob.next_attempt_at = now;
             }
         }
 

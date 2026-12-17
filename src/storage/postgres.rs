@@ -26,7 +26,9 @@ pub struct PostgresStore {
 impl PostgresStore {
     pub async fn connect(database_url: &str) -> Result<Self, LedgerError> {
         let pool = PgPoolOptions::new()
-            .max_connections(5)
+            .max_connections(4)
+            .min_connections(0)
+            .idle_timeout(Duration::from_secs(60))
             .acquire_timeout(Duration::from_secs(10))
             .connect(database_url)
             .await
@@ -217,7 +219,7 @@ impl LedgerStore for PostgresStore {
             "SELECT e.seq, e.idempotency_key, e.request_hash, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
              FROM audit_entries e
-             LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+             LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
              WHERE e.idempotency_key = $1",
         )
         .bind(&input.idempotency_key)
@@ -263,8 +265,14 @@ impl LedgerStore for PostgresStore {
             .trim()
             .to_string();
 
-        let seq = (head_seq + 1) as u64;
-        let seq_i64 = seq as i64;
+        let seq_i64 = head_seq
+            .checked_add(1)
+            .ok_or_else(|| LedgerError::IntegerOverflow {
+                currency: "SEQ".to_string(),
+            })?;
+        let seq = u64::try_from(seq_i64).map_err(|_| LedgerError::IntegerOverflow {
+            currency: "SEQ".to_string(),
+        })?;
         let prev_hash = head_hash;
         let timestamp_utc = format_timestamp_utc(Utc::now());
         let entry_hash = compute_entry_hash(&prev_hash, seq, &canonical_json, &timestamp_utc);
@@ -288,12 +296,14 @@ impl LedgerStore for PostgresStore {
         .map_err(|e| LedgerError::Storage(format!("insert audit_entries failed: {e}")))?;
 
         for (idx, line) in input.lines.iter().enumerate() {
+            let line_idx = i32::try_from(idx)
+                .map_err(|_| LedgerError::InvalidInput("too many entry lines".to_string()))?;
             sqlx::query(
                 "INSERT INTO audit_lines (entry_seq, line_index, account_code, direction, amount_cents, currency)
                  VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(seq_i64)
-            .bind(idx as i32)
+            .bind(line_idx)
             .bind(&line.account_code)
             .bind(line.direction.as_str())
             .bind(line.amount_cents)
@@ -327,7 +337,7 @@ impl LedgerStore for PostgresStore {
             .map_err(|e| LedgerError::Storage(format!("outbox json encode failed: {e}")))?;
 
         sqlx::query(
-            "INSERT INTO outbox_events (entry_seq, topic, event_type, payload, status)
+            "INSERT INTO veriledger_outbox_events (entry_seq, topic, event_type, payload, status)
              VALUES ($1, $2, 'ledger.entry.appended', $3, 'PENDING')",
         )
         .bind(seq_i64)
@@ -335,7 +345,9 @@ impl LedgerStore for PostgresStore {
         .bind(payload_json)
         .execute(&mut *tx)
         .await
-        .map_err(|e| LedgerError::Storage(format!("insert outbox_events failed: {e}")))?;
+        .map_err(|e| {
+            LedgerError::Storage(format!("insert veriledger_outbox_events failed: {e}"))
+        })?;
 
         tx.commit()
             .await
@@ -365,7 +377,7 @@ impl LedgerStore for PostgresStore {
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
              FROM audit_entries e
-             LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+             LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
              WHERE e.seq = $1",
         )
         .bind(seq_i64)
@@ -393,7 +405,7 @@ impl LedgerStore for PostgresStore {
                 "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                         e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
                  FROM audit_entries e
-                 LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+                 LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
                  WHERE e.seq < $1
                  ORDER BY e.seq DESC
                  LIMIT $2",
@@ -407,7 +419,7 @@ impl LedgerStore for PostgresStore {
                 "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                         e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
                  FROM audit_entries e
-                 LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+                 LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
                  ORDER BY e.seq DESC
                  LIMIT $1",
             )
@@ -644,7 +656,7 @@ impl LedgerStore for PostgresStore {
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
              FROM audit_entries e
-             LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+             LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
              WHERE e.seq BETWEEN $1 AND $2
              ORDER BY e.seq ASC",
         )
@@ -690,7 +702,7 @@ impl LedgerStore for PostgresStore {
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
              FROM audit_entries e
-             INNER JOIN outbox_events o ON o.entry_seq = e.seq
+             INNER JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
              WHERE o.kafka_offset IS NOT NULL AND o.kafka_offset BETWEEN $1 AND $2
              ORDER BY e.seq ASC",
         )
@@ -770,7 +782,7 @@ impl LedgerStore for PostgresStore {
     async fn fetch_pending_outbox(&self, limit: usize) -> Result<Vec<OutboxRow>, LedgerError> {
         let rows = sqlx::query(
             "SELECT id, entry_seq, topic, payload
-             FROM outbox_events
+             FROM veriledger_outbox_events
              WHERE status = 'PENDING' AND next_attempt_at <= NOW()
              ORDER BY entry_seq ASC
              LIMIT $1",
@@ -814,7 +826,7 @@ impl LedgerStore for PostgresStore {
     ) -> Result<(), LedgerError> {
         let seq_i64 = to_pg_i64(entry_seq, "entry_seq")?;
         sqlx::query(
-            "UPDATE outbox_events
+            "UPDATE veriledger_outbox_events
              SET status = 'PUBLISHED', kafka_offset = $1, published_at = now()
              WHERE entry_seq = $2",
         )
@@ -829,7 +841,7 @@ impl LedgerStore for PostgresStore {
     async fn mark_outbox_retry(&self, entry_seq: u64, _error_msg: &str) -> Result<(), LedgerError> {
         let seq_i64 = to_pg_i64(entry_seq, "entry_seq")?;
         sqlx::query(
-            "UPDATE outbox_events
+            "UPDATE veriledger_outbox_events
              SET attempts = attempts + 1,
                  status = CASE WHEN attempts + 1 >= 5 THEN 'DEAD_LETTER' ELSE 'PENDING' END,
                  next_attempt_at = CASE
@@ -859,20 +871,16 @@ impl LedgerStore for PostgresStore {
         let start_i64 = to_pg_i64(rehydrate_start_seq, "rehydrate_start_seq")?;
         let span_i64 = to_pg_i64(span, "tail_count")?;
 
-        sqlx::query("UPDATE outbox_events SET kafka_offset = NULL WHERE entry_seq < $1")
-            .bind(start_i64)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| LedgerError::Storage(format!("clear stale kafka_offset failed: {e}")))?;
-
         let rows = sqlx::query(
             "SELECT e.seq, e.idempotency_key, e.source_service, e.correlation_id,
                     e.prev_hash, e.entry_hash, e.canonical_json, e.timestamp_utc, o.kafka_offset
              FROM audit_entries e
-             LEFT JOIN outbox_events o ON o.entry_seq = e.seq
+             LEFT JOIN veriledger_outbox_events o ON o.entry_seq = e.seq
+             WHERE e.seq >= $1
              ORDER BY e.seq DESC
-             LIMIT $1",
+             LIMIT $2",
         )
+        .bind(start_i64)
         .bind(span_i64)
         .fetch_all(&self.pool)
         .await
@@ -881,28 +889,69 @@ impl LedgerStore for PostgresStore {
         let mut entries = self.hydrate_entries(rows).await?;
         entries.reverse(); // seq ASC
 
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| LedgerError::Storage(format!("rehydration tx begin failed: {e}")))?;
+
+        // Topic high-watermark is 0, so every prior-generation kafka_offset is stale.
+        sqlx::query("UPDATE veriledger_outbox_events SET kafka_offset = NULL")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| LedgerError::Storage(format!("clear stale kafka_offset failed: {e}")))?;
+
         let mut out = Vec::with_capacity(entries.len());
         for e in entries {
             let id = to_pg_i64(e.seq, "seq")?;
+            let payload = OutboxEventPayload {
+                seq: e.seq,
+                idempotency_key: e.idempotency_key,
+                source_service: e.source_service,
+                correlation_id: e.correlation_id,
+                prev_hash: e.prev_hash,
+                entry_hash: e.entry_hash,
+                canonical_json: e.canonical_json,
+                timestamp_utc: e.timestamp_utc,
+                lines: e.lines,
+                metadata: e.metadata,
+                traceparent: None,
+            };
+            let payload_json = serde_json::to_value(&payload)
+                .map_err(|err| LedgerError::Storage(format!("rehydrate json encode: {err}")))?;
+
+            // Ensure every tail entry has a PENDING outbox row so partial broker failure
+            // during rehydration is automatically completed by OutboxRelay.
+            sqlx::query(
+                "INSERT INTO veriledger_outbox_events (entry_seq, topic, event_type, payload, status, attempts, next_attempt_at, kafka_offset, published_at)
+                 VALUES ($1, $2, 'ledger.entry.appended', $3, 'PENDING', 0, NOW(), NULL, NULL)
+                 ON CONFLICT (entry_seq) DO UPDATE
+                 SET topic = EXCLUDED.topic,
+                     payload = EXCLUDED.payload,
+                     status = 'PENDING',
+                     attempts = 0,
+                     next_attempt_at = NOW(),
+                     kafka_offset = NULL,
+                     published_at = NULL",
+            )
+            .bind(id)
+            .bind(topic)
+            .bind(payload_json)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| LedgerError::Storage(format!("reset tail outbox row failed: {err}")))?;
+
             out.push(OutboxRow {
                 id,
                 entry_seq: e.seq,
                 topic: topic.to_string(),
-                payload: OutboxEventPayload {
-                    seq: e.seq,
-                    idempotency_key: e.idempotency_key,
-                    source_service: e.source_service,
-                    correlation_id: e.correlation_id,
-                    prev_hash: e.prev_hash,
-                    entry_hash: e.entry_hash,
-                    canonical_json: e.canonical_json,
-                    timestamp_utc: e.timestamp_utc,
-                    lines: e.lines,
-                    metadata: e.metadata,
-                    traceparent: None,
-                },
+                payload,
             });
         }
+
+        tx.commit()
+            .await
+            .map_err(|e| LedgerError::Storage(format!("rehydration tx commit failed: {e}")))?;
 
         Ok(out)
     }
@@ -976,7 +1025,8 @@ impl LedgerStore for PostgresStore {
                 "INSERT INTO otel_spans
                  (trace_id, span_id, parent_span_id, name, service_name,
                   status_code, attributes, start_time_ns, duration_ns)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 ON CONFLICT (trace_id, span_id) DO NOTHING",
             )
             .bind(&span.trace_id)
             .bind(&span.span_id)

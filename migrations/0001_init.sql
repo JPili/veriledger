@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS tamper_backups (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS outbox_events (
+CREATE TABLE IF NOT EXISTS veriledger_outbox_events (
     id BIGSERIAL PRIMARY KEY,
     entry_seq BIGINT NOT NULL UNIQUE REFERENCES audit_entries(seq),
     topic TEXT NOT NULL,
@@ -57,11 +57,11 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_outbox_pending
-    ON outbox_events (next_attempt_at, entry_seq)
+CREATE INDEX IF NOT EXISTS idx_veriledger_outbox_pending
+    ON veriledger_outbox_events (next_attempt_at, entry_seq)
     WHERE status = 'PENDING';
-CREATE INDEX IF NOT EXISTS idx_outbox_kafka_offset
-    ON outbox_events (kafka_offset)
+CREATE INDEX IF NOT EXISTS idx_veriledger_outbox_kafka_offset
+    ON veriledger_outbox_events (kafka_offset)
     WHERE kafka_offset IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS otel_spans (
@@ -80,6 +80,8 @@ CREATE TABLE IF NOT EXISTS otel_spans (
 
 CREATE INDEX IF NOT EXISTS idx_otel_spans_trace
     ON otel_spans (trace_id, start_time_ns);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_otel_spans_trace_span
+    ON otel_spans (trace_id, span_id);
 
 CREATE OR REPLACE FUNCTION enforce_otel_spans_ring_buffer()
 RETURNS TRIGGER

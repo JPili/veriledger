@@ -319,3 +319,94 @@ async fn outbox_relay_schedules_retry_and_dead_letters_without_wedging() {
     }
     assert!(store.fetch_pending_outbox(50).await.unwrap().len() <= 1);
 }
+
+#[tokio::test]
+async fn tail_rehydrator_partial_failure_resumes_cleanly_via_outbox_relay() {
+    use async_trait::async_trait;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use veriledger::error::LedgerError;
+    use veriledger::kafka::EventStream;
+
+    struct FlakyBroker {
+        inner: MockKafkaBroker,
+        fail_after: usize,
+        published_so_far: AtomicUsize,
+        healthy: AtomicBool,
+    }
+
+    #[async_trait]
+    impl EventStream for FlakyBroker {
+        fn mode_name(&self) -> &'static str {
+            "flaky-mock"
+        }
+
+        async fn high_watermark(&self, topic: &str) -> Result<i64, LedgerError> {
+            self.inner.high_watermark(topic).await
+        }
+
+        async fn publish_record(
+            &self,
+            topic: &str,
+            key: String,
+            value: Vec<u8>,
+            headers: BTreeMap<String, Vec<u8>>,
+        ) -> Result<i64, LedgerError> {
+            let count = self.published_so_far.load(Ordering::SeqCst);
+            if !self.healthy.load(Ordering::SeqCst) && count >= self.fail_after {
+                return Err(LedgerError::Kafka(
+                    "mid-rehydration broker hiccup".to_string(),
+                ));
+            }
+            let off = self
+                .inner
+                .publish_record(topic, key, value, headers)
+                .await?;
+            self.published_so_far.fetch_add(1, Ordering::SeqCst);
+            Ok(off)
+        }
+    }
+
+    let store = Arc::new(InMemoryStore::new());
+    let broker = Arc::new(FlakyBroker {
+        inner: MockKafkaBroker::new(),
+        fail_after: 10,
+        published_so_far: AtomicUsize::new(0),
+        healthy: AtomicBool::new(true),
+    });
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let relay = OutboxRelay::new(store.clone(), broker.clone(), karapace.clone());
+
+    for i in 1..=20u64 {
+        store
+            .append_entry(sample_entry(i), "veriledger.audit.v1", None)
+            .await
+            .expect("append");
+    }
+    assert_eq!(relay.flush_once().await.expect("initial flush"), 20);
+
+    // Wipe topic and simulate broker failing after 10 rehydrated records
+    broker.inner.reset_topic_to_empty().await;
+    broker.published_so_far.store(0, Ordering::SeqCst);
+    broker.healthy.store(false, Ordering::SeqCst);
+
+    let err = rehydrate_tail_if_empty(&*store, &*broker, &karapace, "veriledger.audit.v1", None)
+        .await
+        .expect_err("should fail midway after 10 records");
+    assert!(err.to_string().contains("mid-rehydration"));
+    assert_eq!(broker.inner.records_snapshot().await.len(), 10);
+
+    // Broker recovers -> OutboxRelay completes remaining 10 rows without duplicates or stale offsets
+    broker.healthy.store(true, Ordering::SeqCst);
+    let completed = relay.flush_once().await.expect("relay completes tail");
+    assert_eq!(completed, 10);
+    assert_eq!(broker.inner.records_snapshot().await.len(), 20);
+
+    let replay = store
+        .replay_by_offset(0, 19)
+        .await
+        .expect("full current-gen replay");
+    assert_eq!(replay.entry_count, 20);
+    assert_eq!(replay.from_seq, 1);
+    assert_eq!(replay.to_seq, 20);
+}

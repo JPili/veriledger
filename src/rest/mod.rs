@@ -123,6 +123,10 @@ pub fn build_router(
         .layer(cors)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
+            origin_secret_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
             traceparent_middleware,
         ))
         .with_state(state);
@@ -137,6 +141,53 @@ pub fn build_router(
     }
 
     api
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let max_len = a.len().max(b.len());
+    let mut diff = a.len() ^ b.len();
+    for i in 0..max_len {
+        let ba = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(ba ^ bb);
+    }
+    diff == 0
+}
+
+async fn origin_secret_middleware(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let Some(expected) = state.origin_shared_secret.as_deref() else {
+        return next.run(req).await;
+    };
+
+    let path = req.uri().path();
+    if req.method() == Method::OPTIONS || !path.starts_with("/api/") {
+        return next.run(req).await;
+    }
+
+    let supplied = req
+        .headers()
+        .get("x-origin-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    if constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+        return next.run(req).await;
+    }
+
+    let trace_id = req
+        .extensions()
+        .get::<TraceContext>()
+        .map(|ctx| ctx.trace_id.as_str())
+        .unwrap_or("00000000000000000000000000000000");
+
+    error_response(
+        LedgerError::Unauthorized("missing or invalid X-Origin-Secret".to_string()),
+        trace_id,
+    )
 }
 
 async fn traceparent_middleware(

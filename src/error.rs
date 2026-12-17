@@ -33,6 +33,9 @@ pub enum LedgerError {
     #[error("service warming up during phase '{phase}'")]
     WarmingUp { phase: String },
 
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+
     #[error("invalid request: {0}")]
     InvalidInput(String),
 
@@ -68,6 +71,7 @@ impl LedgerError {
             Self::EmptyLedger => "EMPTY_LEDGER",
             Self::NotFound(_) => "NOT_FOUND",
             Self::WarmingUp { .. } => "WARMING_UP",
+            Self::Unauthorized(_) => "UNAUTHORIZED",
             Self::InvalidInput(_) => "INVALID_INPUT",
             Self::Storage(_) => "STORAGE_ERROR",
             Self::Kafka(_) => "KAFKA_ERROR",
@@ -84,6 +88,7 @@ impl LedgerError {
             }
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::WarmingUp { .. } => StatusCode::ACCEPTED,
+            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::InvalidInput(_) => StatusCode::BAD_REQUEST,
             Self::Storage(_) | Self::Kafka(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -100,6 +105,7 @@ impl LedgerError {
             }
             Self::NotFound(_) => Status::not_found(self.to_string()),
             Self::WarmingUp { .. } => Status::unavailable(self.to_string()),
+            Self::Unauthorized(_) => Status::unauthenticated(self.to_string()),
             Self::Storage(_) | Self::Kafka(_) => Status::internal(self.to_string()),
         }
     }

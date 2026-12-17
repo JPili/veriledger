@@ -5,6 +5,7 @@ pub mod rehydrator;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::BufReader;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -17,6 +18,7 @@ use crate::config::AppConfig;
 use crate::error::LedgerError;
 
 pub const MAX_MOCK_KAFKA_RECORDS: usize = 10_000;
+const KAFKA_IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct MockKafkaRecord {
@@ -155,9 +157,9 @@ impl RskafkaBroker {
             builder = builder.sasl_config(sasl);
         }
 
-        let client = builder
-            .build()
+        let client = tokio::time::timeout(KAFKA_IO_TIMEOUT, builder.build())
             .await
+            .map_err(|_| LedgerError::Kafka("rskafka connect timed out after 10s".to_string()))?
             .map_err(|e| LedgerError::Kafka(format!("rskafka connect failed: {e}")))?;
 
         Ok(Self {
@@ -176,11 +178,14 @@ impl RskafkaBroker {
             let _ = ctrl.create_topic(topic, 1, 1, 5_000).await;
         }
 
-        let pc = self
-            .client
-            .partition_client(topic, 0, UnknownTopicHandling::Retry)
-            .await
-            .map_err(|e| LedgerError::Kafka(format!("partition_client failed: {e}")))?;
+        let pc = tokio::time::timeout(
+            KAFKA_IO_TIMEOUT,
+            self.client
+                .partition_client(topic, 0, UnknownTopicHandling::Retry),
+        )
+        .await
+        .map_err(|_| LedgerError::Kafka("partition_client timed out after 10s".to_string()))?
+        .map_err(|e| LedgerError::Kafka(format!("partition_client failed: {e}")))?;
         let arc = Arc::new(pc);
         self.partitions
             .write()
@@ -198,8 +203,9 @@ impl EventStream for RskafkaBroker {
 
     async fn high_watermark(&self, topic: &str) -> Result<i64, LedgerError> {
         let pc = self.partition_client(topic).await?;
-        pc.get_offset(OffsetAt::Latest)
+        tokio::time::timeout(KAFKA_IO_TIMEOUT, pc.get_offset(OffsetAt::Latest))
             .await
+            .map_err(|_| LedgerError::Kafka("get_offset latest timed out after 10s".to_string()))?
             .map_err(|e| LedgerError::Kafka(format!("get_offset latest failed: {e}")))
     }
 
@@ -217,10 +223,13 @@ impl EventStream for RskafkaBroker {
             headers,
             timestamp: Utc::now(),
         };
-        let offsets = pc
-            .produce(vec![record], Compression::NoCompression)
-            .await
-            .map_err(|e| LedgerError::Kafka(format!("rskafka produce failed: {e}")))?;
+        let offsets = tokio::time::timeout(
+            KAFKA_IO_TIMEOUT,
+            pc.produce(vec![record], Compression::NoCompression),
+        )
+        .await
+        .map_err(|_| LedgerError::Kafka("rskafka produce timed out after 10s".to_string()))?
+        .map_err(|e| LedgerError::Kafka(format!("rskafka produce failed: {e}")))?;
         offsets
             .into_iter()
             .next()

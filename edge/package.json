@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "typecheck": "tsc --noEmit --strict"
+    "typecheck": "tsc --noEmit --strict",
+    "test": "OUT=\"${TMPDIR:-/tmp}/veriledger-edge-test-$$.mjs\"; trap 'rm -f \"$OUT\"' EXIT; esbuild test/worker.test.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./test/cloudflare-workers-stub.ts --outfile=\"$OUT\" && node --test \"$OUT\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241218.0",

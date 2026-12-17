@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub allowed_origins: Vec<String>,
     pub static_dir: Option<String>,
     pub service_name: String,
+    pub origin_shared_secret: Option<String>,
 }
 
 impl AppConfig {
@@ -44,7 +45,8 @@ impl AppConfig {
         Self {
             http_addr: non_empty_env("HTTP_ADDR").unwrap_or_else(|| "127.0.0.1:8081".to_string()),
             grpc_addr: non_empty_env("GRPC_ADDR").unwrap_or_else(|| "127.0.0.1:50051".to_string()),
-            database_url: non_empty_env("DATABASE_URL"),
+            database_url: non_empty_env("VERILEDGER_DATABASE_URL")
+                .or_else(|| non_empty_env("DATABASE_URL")),
             kafka_brokers: non_empty_env("KAFKA_BROKERS"),
             kafka_topic: non_empty_env("KAFKA_TOPIC")
                 .unwrap_or_else(|| "veriledger.audit.v1".to_string()),
@@ -62,6 +64,8 @@ impl AppConfig {
             static_dir: non_empty_env("STATIC_DIR"),
             service_name: non_empty_env("OTEL_SERVICE_NAME")
                 .unwrap_or_else(|| "veriledger".to_string()),
+            origin_shared_secret: non_empty_env("ORIGIN_SHARED_SECRET")
+                .or_else(|| non_empty_env("ORIGIN_SECRET")),
         }
     }
 }

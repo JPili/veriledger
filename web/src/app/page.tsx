@@ -8,7 +8,10 @@ import {
   fetchSnapshot,
   resetTamper,
   simulateTamper,
+  subscribeOriginWarmup,
+  triggerWarmupRetryNow,
   verifyChain,
+  type OriginWarmupState,
 } from "@/lib/api";
 import type {
   AccountBalance,
@@ -39,9 +42,17 @@ export default function VeriLedgerExplorerPage() {
     "loading" | "warming_up" | "ready" | "error"
   >("loading");
   const [warmingPhase, setWarmingPhase] = useState("rehydrating");
-  const [initialWarmingMs, setInitialWarmingMs] = useState(1500);
-  const [countdownMs, setCountdownMs] = useState(1500);
+  const [initialWarmingMs, setInitialWarmingMs] = useState(3000);
+  const [countdownMs, setCountdownMs] = useState(3000);
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [actionWarmup, setActionWarmup] = useState<OriginWarmupState>({
+    active: false,
+    phase: "",
+    retryAfterMs: 0,
+    attempt: 0,
+    endpoint: "",
+  });
+  const [actionWarmupCountdownMs, setActionWarmupCountdownMs] = useState(0);
 
   const [headSeq, setHeadSeq] = useState(0);
   const [headHash, setHeadHash] = useState("0".repeat(64));
@@ -106,7 +117,7 @@ export default function VeriLedgerExplorerPage() {
       try {
         const res = await fetchSnapshot();
         if (res.kind === "warming_up") {
-          const waitMs = Math.max(400, res.payload.retry_after_ms || 1500);
+          const waitMs = Math.max(400, res.payload.retry_after_ms || 3000);
           setReadiness("warming_up");
           setWarmingPhase(res.payload.phase || "rehydrating");
           setInitialWarmingMs(waitMs);
@@ -161,6 +172,29 @@ export default function VeriLedgerExplorerPage() {
     void hydrateSnapshot(0);
     return () => clearTimers();
   }, [hydrateSnapshot, clearTimers]);
+
+  useEffect(() => {
+    let tick: ReturnType<typeof setInterval> | null = null;
+    const unsubscribe = subscribeOriginWarmup((state) => {
+      setActionWarmup(state);
+      if (tick) {
+        clearInterval(tick);
+        tick = null;
+      }
+      if (state.active) {
+        setActionWarmupCountdownMs(state.retryAfterMs);
+        tick = setInterval(() => {
+          setActionWarmupCountdownMs((prev) => Math.max(0, prev - 100));
+        }, 100);
+      } else {
+        setActionWarmupCountdownMs(0);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (tick) clearInterval(tick);
+    };
+  }, []);
 
   const handleVerifyChain = async () => {
     setBusyAction("verify");
@@ -281,7 +315,7 @@ export default function VeriLedgerExplorerPage() {
       />
 
       <main id="main-workbench" className="workspace">
-        {readiness === "warming_up" && (
+        {readiness === "warming_up" ? (
           <WarmingBanner
             phase={warmingPhase}
             countdownMs={countdownMs}
@@ -289,7 +323,16 @@ export default function VeriLedgerExplorerPage() {
             retryAttempt={retryAttempt}
             onRetryNow={() => void hydrateSnapshot(retryAttempt + 1)}
           />
-        )}
+        ) : actionWarmup.active ? (
+          <WarmingBanner
+            phase={actionWarmup.phase || "origin_waking"}
+            countdownMs={actionWarmupCountdownMs}
+            initialMs={actionWarmup.retryAfterMs || 3000}
+            retryAttempt={actionWarmup.attempt}
+            endpoint={actionWarmup.endpoint}
+            onRetryNow={() => triggerWarmupRetryNow()}
+          />
+        ) : null}
 
         {actionError && (
           <div
