@@ -13,7 +13,7 @@ use veriledger::grpc::proto::veri_ledger_service_server::VeriLedgerServiceServer
 use veriledger::kafka::karapace::KarapaceClient;
 use veriledger::kafka::producer::OutboxRelay;
 use veriledger::kafka::rehydrator::{rehydrate_tail_if_empty_locked, spawn_rehydrator_heartbeat};
-use veriledger::kafka::{EventStream, MockKafkaBroker, RskafkaBroker};
+use veriledger::kafka::{EventStream, connect_broker};
 use veriledger::rest::build_router;
 use veriledger::storage::LedgerStore;
 use veriledger::storage::memory::InMemoryStore;
@@ -54,16 +54,7 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let broker: Arc<dyn EventStream> = match &cfg.kafka_brokers {
-        Some(_) => {
-            info!("connecting to Kafka broker via rskafka + rustls");
-            Arc::new(RskafkaBroker::connect(&cfg).await?)
-        }
-        None => {
-            info!("KAFKA_BROKERS unset; starting bounded MockKafkaBroker");
-            Arc::new(MockKafkaBroker::new())
-        }
-    };
+    let broker: Arc<dyn EventStream> = connect_broker(&cfg).await;
 
     let karapace = Arc::new(KarapaceClient::new(
         cfg.schema_registry_url.clone(),
@@ -87,7 +78,8 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&broker),
         Arc::clone(&karapace),
         Arc::clone(&publish_lock),
-    );
+    )
+    .with_reconnect_rehydration(cfg.kafka_topic.clone(), Some(telemetry.clone()));
 
     let readiness = Arc::new(RwLock::new(AppReadiness::WarmingUp {
         phase: "rehydrating".to_string(),
@@ -101,7 +93,6 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         telemetry: telemetry.clone(),
         readiness: Arc::clone(&readiness),
         kafka_topic: cfg.kafka_topic.clone(),
-        kafka_mode: broker.mode_name().to_string(),
         service_name: cfg.service_name.clone(),
         origin_shared_secret: cfg.origin_shared_secret.clone(),
     });

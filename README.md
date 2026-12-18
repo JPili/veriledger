@@ -5,7 +5,7 @@
 
 Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, Peppol BIS 3.0 / EU ViDA / JP-PINT e-invoice validation, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
 
-**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + direct HTTPS Neon Postgres snapshot reads + `GlobalGateDO` quota gate -> Rust backend on Render -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
+**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + direct HTTPS Neon Postgres snapshot reads + `GlobalGateDO` quota gate -> Rust backend on Render -> Neon PostgreSQL + managed serverless Apache Kafka (`ntail.io`, with outbox-buffered graceful degradation) + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
 
 ## Distributed Engineering Suite
 
@@ -46,9 +46,9 @@ VeriLedger Static Binary (/veriledger, Rust musl, Tokio worker_threads=2, sqlx m
    |      |-- Length-framed SHA-256 Merkle chain (prev_hash || seq || canonical_json || timestamp_utc)
    |      |-- Streaming Peppol BIS 3.0 / EU ViDA / JP-PINT XML & JSON validator
    |
-   +-- OutboxRelay + Serialized Tail-50 Re-Hydrator
+   +-- OutboxRelay + Retention-Aware Tail-50 Re-Hydrator
    |      |-- PostgreSQL 16 (ledger_state, audit_entries, audit_lines, veriledger_outbox_events)
-   |      |-- rskafka + rustls (10s I/O timeouts) -> Kafka / Redpanda (5-byte Karapace framing)
+   |      |-- ResilientKafkaBroker (rskafka + rustls, graceful degraded fallback + auto-reconnect) -> Kafka / Redpanda (5-byte Karapace framing)
    |
    +-- TelemetryHub (W3C traceparent, header redaction, 512-slot bounded channel)
           |-- Pure-HTTP OTLP/JSON -> OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces
@@ -118,7 +118,7 @@ make bench
 
 | Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
-| `/healthz` | `GET` | Readiness probe (`200 ok` or `202 warming_up` with `Cache-Control: no-store`; exempt from `X-Origin-Secret`) |
+| `/healthz` | `GET` | Readiness probe (`200 ok` with `kafka_mode` + `kafka_degraded` or `202 warming_up` with `Cache-Control: no-store`; exempt from `X-Origin-Secret`) |
 | `/api/snapshot`, `/api/v1/snapshot` | `GET` | Edge-cacheable state snapshot (entries, balances, traces, fixtures) |
 | `/api/v1/entries` | `GET`, `POST` | Descending entry pagination (`limit`, `before_seq`) and idempotent append |
 | `/api/v1/verify` | `GET` | Genesis-to-head Merkle verification returning exact `corrupted_seq` on mismatch |
@@ -148,7 +148,7 @@ Six representative zero-PII synthetic fixtures live in `fixtures/invoices/`.
 
 ## Configuration and Architecture Decisions
 
-All runtime configuration variables (`HTTP_ADDR`, `GRPC_ADDR`, `ORIGIN_SHARED_SECRET`, `VERILEDGER_DATABASE_URL`, `DATABASE_URL`, `KAFKA_BROKERS`, `KAFKA_TLS`, `KAFKA_SASL_*`, `SCHEMA_REGISTRY_URL`, `OTEL_EXPORTER_OTLP_*`, `STATIC_DIR`, `ALLOWED_ORIGINS`, `RUST_LOG`) are documented in `.env.example`, and edge routing/secret bindings (`ORIGIN_API_URL`, `ORIGIN_API_PREFIX`, `NEON_HTTP_URL`, `ORIGIN_SHARED_SECRET`) are documented in `edge/wrangler.toml`.
+All runtime configuration variables (`HTTP_ADDR`, `GRPC_ADDR`, `ORIGIN_SHARED_SECRET`, `VERILEDGER_DATABASE_URL`, `DATABASE_URL`, `KAFKA_BROKERS`, `KAFKA_TLS`, `KAFKA_SASL_*`, `KAFKA_CONNECT_TIMEOUT_MS`, `KAFKA_RECONNECT_INTERVAL_SECS`, `SCHEMA_REGISTRY_URL`, `OTEL_EXPORTER_OTLP_*`, `STATIC_DIR`, `ALLOWED_ORIGINS`, `RUST_LOG`) are documented in `.env.example`, and edge routing/secret bindings (`ORIGIN_API_URL`, `ORIGIN_API_PREFIX`, `NEON_HTTP_URL`, `ORIGIN_SHARED_SECRET`) are documented in `edge/wrangler.toml`.
 
 Design tradeoffs and invariants are recorded in `docs/adr/`:
 

@@ -9,6 +9,7 @@ use tonic::{Code, Request as TonicRequest};
 use tower::ServiceExt;
 
 use veriledger::grpc::LedgerGrpcService;
+use veriledger::grpc::proto::ledger_service_client::LedgerServiceClient;
 use veriledger::grpc::proto::ledger_service_server::LedgerService;
 use veriledger::grpc::proto::veri_ledger_service_client::VeriLedgerServiceClient;
 use veriledger::grpc::proto::veri_ledger_service_server::{
@@ -491,7 +492,6 @@ async fn origin_shared_secret_protects_api_routes_and_exempts_healthz() {
         telemetry,
         readiness: Arc::new(tokio::sync::RwLock::new(AppReadiness::Ready)),
         kafka_topic: "veriledger.audit.v1".to_string(),
-        kafka_mode: "mock".to_string(),
         service_name: "veriledger-auth-test".to_string(),
         origin_shared_secret: Some("edge-origin-secret-v1".to_string()),
     });
@@ -560,4 +560,220 @@ async fn origin_shared_secret_protects_api_routes_and_exempts_healthz() {
     let serialized = serde_json::to_string(&spans).unwrap();
     assert!(!serialized.contains("edge-origin-secret-v1"));
     assert!(!serialized.contains("wrong-secret"));
+}
+
+struct ChildKillGuard(Option<std::process::Child>);
+
+impl Drop for ChildKillGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn pick_ephemeral_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind ephemeral port")
+        .local_addr()
+        .expect("local addr")
+        .port()
+}
+
+#[tokio::test]
+async fn unreachable_kafka_broker_degrades_gracefully_without_startup_crash() {
+    let closed_kafka_port = pick_ephemeral_port();
+    let http_port = pick_ephemeral_port();
+    let grpc_port = pick_ephemeral_port();
+
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_veriledger"));
+    cmd.env_remove("DATABASE_URL")
+        .env_remove("VERILEDGER_DATABASE_URL")
+        .env_remove("ORIGIN_SHARED_SECRET")
+        .env_remove("ORIGIN_SECRET")
+        .env_remove("SCHEMA_REGISTRY_URL")
+        .env("HTTP_ADDR", format!("127.0.0.1:{http_port}"))
+        .env("GRPC_ADDR", format!("127.0.0.1:{grpc_port}"))
+        .env("KAFKA_BROKERS", format!("127.0.0.1:{closed_kafka_port}"))
+        .env("KAFKA_TLS", "false")
+        .env("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256")
+        .env("KAFKA_SASL_USERNAME", "demo-user")
+        .env("KAFKA_SASL_PASSWORD", "super-secret-kafka-pass")
+        .env("RUST_LOG", "info")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let child = cmd.spawn().expect("spawn veriledger binary");
+    let mut guard = ChildKillGuard(Some(child));
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .expect("reqwest client");
+
+    let health_url = format!("http://127.0.0.1:{http_port}/healthz");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let mut health_json: Option<Value> = None;
+
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = guard
+            .0
+            .as_mut()
+            .expect("child")
+            .try_wait()
+            .expect("try_wait")
+        {
+            let output = guard
+                .0
+                .take()
+                .expect("child")
+                .wait_with_output()
+                .expect("collect output");
+            panic!(
+                "veriledger crashed on unreachable KAFKA_BROKERS with status {status}; stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        if let Ok(resp) = client.get(&health_url).send().await
+            && resp.status() == reqwest::StatusCode::OK
+        {
+            let body: Value = resp.json().await.expect("parse healthz json");
+            if body["ready"] == Value::Bool(true) {
+                health_json = Some(body);
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let hb = health_json.expect("veriledger /healthz did not become Ready within 8s");
+    assert_eq!(hb["status"], "ok");
+    assert_eq!(hb["ready"], true);
+    assert_eq!(hb["kafka_mode"], "rskafka-degraded");
+    assert_eq!(hb["kafka_degraded"], true);
+
+    // /api/v1/snapshot must serve 200 OK while degraded
+    let snap_resp = client
+        .get(format!("http://127.0.0.1:{http_port}/api/v1/snapshot"))
+        .send()
+        .await
+        .expect("GET /api/v1/snapshot");
+    assert_eq!(snap_resp.status(), reqwest::StatusCode::OK);
+    let snap: Value = snap_resp.json().await.expect("parse snapshot json");
+    assert_eq!(snap["status"], "ready");
+
+    // Appending a balanced entry must persist durably even while Kafka is unreachable
+    let append_resp = client
+        .post(format!("http://127.0.0.1:{http_port}/api/v1/entries"))
+        .json(&json!({
+            "idempotency_key": "degraded-boot-entry-1",
+            "source_service": "resilience-test",
+            "correlation_id": "corr-degraded-1",
+            "lines": [
+                { "account_code": "1000:Cash", "direction": "DEBIT", "amount_cents": 1500, "currency": "EUR" },
+                { "account_code": "4000:Revenue", "direction": "CREDIT", "amount_cents": 1500, "currency": "EUR" }
+            ]
+        }))
+        .send()
+        .await
+        .expect("POST /api/v1/entries");
+    assert_eq!(append_resp.status(), reqwest::StatusCode::CREATED);
+
+    // gRPC Health must also come up and honestly report rskafka-degraded
+    let mut grpc_client = LedgerServiceClient::connect(format!("http://127.0.0.1:{grpc_port}"))
+        .await
+        .expect("connect gRPC LedgerService");
+    let grpc_health = grpc_client
+        .health(HealthRequest {})
+        .await
+        .expect("gRPC Health")
+        .into_inner();
+    assert_eq!(grpc_health.status, "ok");
+    assert!(grpc_health.ready);
+    assert_eq!(grpc_health.head_seq, 1);
+    assert_eq!(grpc_health.kafka_mode, "rskafka-degraded");
+
+    // Terminate cleanly and inspect logs for structured warning + zero credential leak
+    let mut child = guard.0.take().expect("child");
+    let _ = child.kill();
+    let output = child.wait_with_output().expect("collect child output");
+    let combined_logs = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined_logs.contains("degraded"),
+        "expected structured degraded startup warning in logs, got: {combined_logs}"
+    );
+    assert!(
+        !combined_logs.contains("super-secret-kafka-pass"),
+        "SASL password must never leak in startup logs"
+    );
+}
+
+#[tokio::test]
+async fn unresolvable_dns_kafka_broker_degrades_gracefully_with_public_tls() {
+    let mut cfg = veriledger::config::AppConfig::from_env();
+    cfg.kafka_brokers = Some("nonexistent.invalid:9092".to_string());
+    cfg.kafka_tls = true;
+    cfg.kafka_ca_pem = None; // Public WebPKI roots (no custom CA PEM required)
+    cfg.kafka_sasl_mechanism = Some("SCRAM-SHA-256".to_string());
+    cfg.kafka_sasl_username = Some("demo-user".to_string());
+    cfg.kafka_sasl_password = Some("demo-pass".to_string());
+    cfg.kafka_connect_timeout_ms = 500;
+    cfg.kafka_reconnect_interval_secs = 60;
+
+    let broker = veriledger::kafka::connect_broker(&cfg).await;
+    assert!(broker.is_degraded());
+    assert_eq!(broker.mode_name(), "rskafka-degraded");
+
+    let store: Arc<dyn LedgerStore> = Arc::new(InMemoryStore::new());
+    let karapace = Arc::new(KarapaceClient::new(None, None, None).expect("karapace"));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (telemetry, _handle) = TelemetryHub::spawn(
+        Arc::clone(&store),
+        "veriledger-dns-degraded-test".to_string(),
+        None,
+        None,
+        shutdown_rx,
+    );
+    let state = AppState::new_in_memory(
+        store,
+        broker,
+        karapace,
+        telemetry,
+        "veriledger.audit.v1".to_string(),
+    );
+
+    let app = build_router(Arc::clone(&state), &[], None);
+    let health_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::OK);
+    let hb = body_json(health_resp).await;
+    assert_eq!(hb["status"], "ok");
+    assert_eq!(hb["ready"], true);
+    assert_eq!(hb["kafka_mode"], "rskafka-degraded");
+    assert_eq!(hb["kafka_degraded"], true);
+
+    let grpc = LedgerGrpcService::new(Arc::clone(&state));
+    let grpc_health = grpc
+        .health(TonicRequest::new(HealthRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(grpc_health.ready);
+    assert_eq!(grpc_health.kafka_mode, "rskafka-degraded");
+
+    let _ = shutdown_tx.send(true);
 }

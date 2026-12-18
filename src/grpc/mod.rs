@@ -395,7 +395,7 @@ impl LedgerService for LedgerGrpcService {
                 status,
                 ready,
                 head_seq,
-                kafka_mode: self.state.kafka_mode.clone(),
+                kafka_mode: self.state.kafka_mode().to_string(),
             }),
             &trace_ctx,
         ))

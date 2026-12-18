@@ -21,10 +21,16 @@ pub async fn rehydrate_tail_if_empty(
     topic: &str,
     telemetry: Option<&TelemetryHub>,
 ) -> Result<u64, LedgerError> {
+    if broker.is_degraded() && !broker.try_reconnect().await {
+        return Ok(0);
+    }
+
+    let earliest_offset = broker.earliest_offset(topic).await?;
     let high_watermark = broker.high_watermark(topic).await?;
+    let retained_records = high_watermark.saturating_sub(earliest_offset);
     let entry_count = store.count_entries().await?;
 
-    if high_watermark != 0 || entry_count == 0 {
+    if retained_records > 0 || entry_count == 0 {
         return Ok(0);
     }
 
@@ -53,6 +59,8 @@ pub async fn rehydrate_tail_if_empty(
             i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX),
             serde_json::json!({
                 "topic": topic,
+                "earliest_offset": earliest_offset,
+                "high_watermark": high_watermark,
                 "rehydrated_count": rehydrated_count,
                 "audit_entries_count": entry_count
             }),
@@ -61,6 +69,8 @@ pub async fn rehydrate_tail_if_empty(
 
     info!(
         topic = topic,
+        earliest_offset = earliest_offset,
+        high_watermark = high_watermark,
         rehydrated_count = rehydrated_count,
         audit_entries_count = entry_count,
         "rehydrated tail entries into empty kafka topic"

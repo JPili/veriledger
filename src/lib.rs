@@ -70,7 +70,6 @@ pub struct AppState {
     pub telemetry: TelemetryHub,
     pub readiness: Arc<RwLock<AppReadiness>>,
     pub kafka_topic: String,
-    pub kafka_mode: String,
     pub service_name: String,
     pub origin_shared_secret: Option<String>,
 }
@@ -87,8 +86,8 @@ impl AppState {
             Arc::clone(&store),
             Arc::clone(&broker),
             Arc::clone(&karapace),
-        );
-        let kafka_mode = broker.mode_name().to_string();
+        )
+        .with_reconnect_rehydration(kafka_topic.clone(), Some(telemetry.clone()));
         Arc::new(Self {
             store,
             broker,
@@ -97,10 +96,17 @@ impl AppState {
             telemetry,
             readiness: Arc::new(RwLock::new(AppReadiness::Ready)),
             kafka_topic,
-            kafka_mode,
             service_name: "veriledger".to_string(),
             origin_shared_secret: None,
         })
+    }
+
+    pub fn kafka_mode(&self) -> &'static str {
+        self.broker.mode_name()
+    }
+
+    pub fn kafka_degraded(&self) -> bool {
+        self.broker.is_degraded()
     }
 
     pub async fn readiness_state(&self) -> AppReadiness {

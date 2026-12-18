@@ -7,7 +7,7 @@
 
 Publishing ledger events directly to Kafka inside or immediately after a database commit creates a dual-write hazard: a process crash, timeout, or broker outage between the PostgreSQL commit and the Kafka `produce` call leaves the database and event stream out of sync.
 
-In addition, free-tier or ephemeral Kafka clusters (such as Aiven Free with aggressive idle timeouts/retention caps or recreated sandbox brokers) can reset a topic back to `high_watermark == 0` while the primary PostgreSQL database still holds committed `audit_entries`. Without recovery, Kafka consumers attach to an empty topic and miss recent ledger history, or naive replay risks duplicating rows in PostgreSQL.
+In addition, managed serverless or short-retention Kafka clusters (for example, 1-day time-retention windows on free serverless tiers or recreated sandbox topics) can leave a partition with zero retained records while the primary PostgreSQL database still holds committed `audit_entries`. Specifically, a wiped/recreated topic resets `earliest_offset == high_watermark == 0`, whereas time-retention expiration advances `earliest_offset` up to `high_watermark` (`high_watermark - earliest_offset == 0` with `high_watermark > 0`). Without retention-aware recovery, Kafka consumers attach to an empty stream and miss recent ledger history, or naive replay risks duplicating rows in PostgreSQL.
 
 ## Decision
 
@@ -19,12 +19,12 @@ In addition, free-tier or ephemeral Kafka clusters (such as Aiven Free with aggr
 
 ### 2. Startup and Heartbeat Tail-50 Re-Hydrator
 
-- **Trigger condition (`src/kafka/rehydrator.rs`):** On startup (while `AppReadiness` is `WarmingUp { phase: "rehydrating" }` and HTTP `/healthz` + `/api/snapshot` return `202 Accepted` with `Cache-Control: no-store`) and on a `60s` background heartbeat, `rehydrate_tail_if_empty` compares `broker.high_watermark(topic)` against `store.count_entries()`.
-- **Bounded tail replay (`TAIL_REHYDRATE_COUNT = 50`):** When `high_watermark == 0 && entry_count > 0`:
+- **Trigger condition (`src/kafka/rehydrator.rs`, `src/kafka/producer.rs`):** On startup (while `AppReadiness` is `WarmingUp { phase: "rehydrating" }` and HTTP `/healthz` + `/api/snapshot` return `202 Accepted` with `Cache-Control: no-store`), immediately upon a degraded -> connected broker recovery in `OutboxRelay` (when pending outbox rows fit within the tail-50 window), and on a `60s` background heartbeat, `rehydrate_tail_if_empty` checks `broker.earliest_offset(topic)` (`OffsetAt::Earliest`) and `broker.high_watermark(topic)` (`OffsetAt::Latest`) against `store.count_entries()`. When the broker is in degraded mode (`broker.is_degraded()`), rehydration attempts a cooldown-gated reconnect and returns cleanly without blocking readiness.
+- **Bounded tail replay (`TAIL_REHYDRATE_COUNT = 50`):** When `retained_records = high_watermark.saturating_sub(earliest_offset) == 0` and `entry_count > 0` (covering both freshly wiped topics at offset `0` and 1-day retention expirations where `earliest_offset == high_watermark > 0`):
   1. `prepare_rehydration` computes `rehydrate_start_seq = max(1, head_seq - 49)`.
-  2. It clears stale prior-generation Kafka offsets (`UPDATE veriledger_outbox_events SET kafka_offset = NULL WHERE entry_seq < $1`) so historical rows from an earlier wiped topic never collide on `kafka_offset` with newly re-hydrated offsets `0..49`.
-  3. It reads the tail `<= 50` entries (`ORDER BY seq DESC LIMIT 50`, reversed to `seq ASC`) and republishes each record idempotently with key `seq.to_string()` and headers (`idempotency_key`, `entry_hash`, `traceparent`), updating `veriledger_outbox_events.kafka_offset` and `published_at`.
-  4. It records a `kafka.tail_rehydrate` span without inserting into `audit_entries` or modifying `prev_hash`/`entry_hash`.
+  2. It clears stale prior-generation Kafka offsets (`UPDATE veriledger_outbox_events SET kafka_offset = NULL`) so expired or wiped offsets never collide with newly re-hydrated offsets.
+  3. It reads the tail `<= 50` entries (`ORDER BY seq DESC LIMIT 50`, reversed to `seq ASC`), resets their outbox rows to `PENDING`, and republishes each record idempotently with key `seq.to_string()` and headers (`idempotency_key`, `entry_hash`, `traceparent`), updating `veriledger_outbox_events.kafka_offset` and `published_at`.
+  4. It records a `kafka.tail_rehydrate` span (including `earliest_offset` and `high_watermark`) without inserting into `audit_entries` or modifying `prev_hash`/`entry_hash`.
 
 ## Consequences
 

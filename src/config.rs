@@ -12,6 +12,8 @@ pub struct AppConfig {
     pub kafka_sasl_username: Option<String>,
     pub kafka_sasl_password: Option<String>,
     pub kafka_ca_pem: Option<String>,
+    pub kafka_connect_timeout_ms: u64,
+    pub kafka_reconnect_interval_secs: u64,
     pub schema_registry_url: Option<String>,
     pub schema_registry_user: Option<String>,
     pub schema_registry_pass: Option<String>,
@@ -33,14 +35,23 @@ impl AppConfig {
             .filter(|s| !s.is_empty())
             .collect();
 
-        let kafka_tls = matches!(
-            env::var("KAFKA_TLS").ok().as_deref(),
-            Some("true" | "1" | "TRUE" | "yes")
-        );
+        let kafka_tls = non_empty_env("KAFKA_TLS")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+            .unwrap_or(false);
 
         let kafka_ca_pem = non_empty_env("KAFKA_CA_PEM").or_else(|| {
             non_empty_env("KAFKA_CA_CERT_PATH").and_then(|p| std::fs::read_to_string(p).ok())
         });
+
+        let kafka_connect_timeout_ms = non_empty_env("KAFKA_CONNECT_TIMEOUT_MS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(5_000)
+            .clamp(250, 15_000);
+
+        let kafka_reconnect_interval_secs = non_empty_env("KAFKA_RECONNECT_INTERVAL_SECS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(30)
+            .clamp(1, 600);
 
         Self {
             http_addr: non_empty_env("HTTP_ADDR").unwrap_or_else(|| "127.0.0.1:8081".to_string()),
@@ -55,6 +66,8 @@ impl AppConfig {
             kafka_sasl_username: non_empty_env("KAFKA_SASL_USERNAME"),
             kafka_sasl_password: non_empty_env("KAFKA_SASL_PASSWORD"),
             kafka_ca_pem,
+            kafka_connect_timeout_ms,
+            kafka_reconnect_interval_secs,
             schema_registry_url: non_empty_env("SCHEMA_REGISTRY_URL"),
             schema_registry_user: non_empty_env("SCHEMA_REGISTRY_USER"),
             schema_registry_pass: non_empty_env("SCHEMA_REGISTRY_PASS"),

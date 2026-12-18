@@ -37,6 +37,7 @@ struct HealthReadyBody {
     ready: bool,
     head_seq: u64,
     kafka_mode: String,
+    kafka_degraded: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,7 +275,8 @@ async fn healthz(State(state): State<Arc<AppState>>) -> Response {
                     status: "ok",
                     ready: true,
                     head_seq,
-                    kafka_mode: state.kafka_mode.clone(),
+                    kafka_mode: state.kafka_mode().to_string(),
+                    kafka_degraded: state.kafka_degraded(),
                 }),
             )
                 .into_response()
