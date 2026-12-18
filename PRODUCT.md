@@ -37,6 +37,6 @@ Unlike mutable database audit logs or floating-point accounting demos, VeriLedge
 
 1. **Verifiability over trust:** Every ledger invariant, tamper proof, e-invoice diagnostic, and trace span is inspectable directly from deterministic inputs and outputs.
 2. **Zero-friction sandbox safety:** Zero-login evaluation with synthetic zero-PII fixtures and explicit non-goals.
-3. **Graceful cold-start honesty:** Direct Neon edge-cached snapshots serve initial loads in `<200ms` without waking sleeping compute; interactive actions surface `202 warming_up` progress with automatic retry and never hang silently.
+3. **Graceful cold-start honesty:** Direct Neon edge-cached snapshots serve initial loads without waking sleeping compute; interactive actions surface `202 warming_up` progress with automatic retry and never hang silently.
 4. **Operational parity across dual rails:** gRPC (`:50051`) for `actguard` and REST (`:8081`) for the Explorer UI share identical domain validation, idempotency, and W3C trace propagation.
 5. **Accessibility:** WCAG 2.1 AA contrast (`>= 4.5:1` text, `>= 3:1` UI components), responsive `1440px` desktop and `390px` mobile layouts with zero horizontal overflow, and full keyboard navigation.

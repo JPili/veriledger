@@ -1,5 +1,8 @@
 # VeriLedger
 
+[![CI](https://github.com/JPili/veriledger/actions/workflows/ci.yml/badge.svg)](https://github.com/JPili/veriledger/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, Peppol BIS 3.0 / EU ViDA / JP-PINT e-invoice validation, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
 
 **Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + direct HTTPS Neon Postgres snapshot reads + `GlobalGateDO` quota gate -> Rust backend on Render -> Neon PostgreSQL + Aiven Apache Kafka + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
@@ -20,7 +23,7 @@ VeriLedger operates as the cryptographic audit ledger and e-invoicing compliance
 Browser / Client
    |  Static Explorer UI (web/out)
    |  GET /api/snapshot -> CF Edge Cache (15s TTL / 60s SWR)
-   |    ├─ Primary: direct HTTPS Neon Postgres read (<200ms, 0 Render wakes)
+   |    ├─ Primary: direct HTTPS Neon Postgres read (edge-cached, 0 Render wakes)
    |    └─ Fallback: 2500ms-bounded origin fetch -> 202 warming_up + waitUntil wake
    v
 Cloudflare Worker Edge (veriledger-edge)
@@ -160,3 +163,7 @@ Design tradeoffs and invariants are recorded in `docs/adr/`:
 - **No live payment processing or custody:** No external payment rails, card networks, bank transfers, or custodial key management are integrated.
 - **Single-region sandbox architecture:** Sequence allocation serializes on a single-row `ledger_state` lock in PostgreSQL and publishes to Kafka partition `0`. Multi-region active-active replication, Byzantine fault tolerance, and multi-party cryptographic signing are out of scope.
 - **Synthetic zero-PII fixtures only:** All built-in invoice and journal payloads are synthetic test data; do not submit real taxpayer, invoice, or personal records to public sandbox deployments.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
