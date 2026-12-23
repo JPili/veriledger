@@ -17,6 +17,7 @@ node_modules/
 web/.next/
 out/
 web/out/
+web/public/wasm/
 web/next-env.d.ts
 *.tsbuildinfo
 playwright-report/

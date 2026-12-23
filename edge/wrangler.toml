@@ -22,7 +22,7 @@ simple = { limit = 60, period = 60 }
 
 [[kv_namespaces]]
 binding = "FALLBACK_KV"
-id = "34b79c25b7f74b3a89c841ebf3e5ef6f"
+id = "b28816479eb14c82bcf05e5b38b7a6cf"
 
 [[durable_objects.bindings]]
 name = "GLOBAL_GATE"
@@ -37,10 +37,11 @@ crons = ["*/15 * * * *"]
 
 [vars]
 DAILY_WRITE_QUOTA = "300"
-ORIGIN_API_URL = "https://actguard-api.onrender.com"
-# Set to "/veriledger" when routing through the consolidated ActGuard Render gateway;
-# leave empty ("") when targeting a standalone VeriLedger Render service.
+# Set to "/veriledger" when routing through the consolidated ActGuard Render/Cloud Run gateway;
+# leave empty ("") when targeting a standalone VeriLedger service.
 ORIGIN_API_PREFIX = "/veriledger"
 # Configure sensitive bindings via `wrangler secret put` (never commit plaintext):
+#   ORIGIN_API_URL        (Cloud Run / upstream origin base URL)
 #   NEON_HTTP_URL         (direct Neon Postgres HTTPS SQL read for zero-wake /api/snapshot)
-#   ORIGIN_SHARED_SECRET  (forwarded as X-Origin-Secret to Render origin)
+#   NEON_DATABASE_URL     (Neon Postgres connection string)
+#   ORIGIN_SHARED_SECRET  (forwarded as X-Origin-Secret to origin)

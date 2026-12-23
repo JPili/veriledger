@@ -249,6 +249,8 @@ jobs:
 
       clickhouse:
         image: clickhouse/clickhouse-server:24.8-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
           - 8123:8123
           - 9000:9000
