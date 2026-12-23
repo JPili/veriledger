@@ -1,5 +1,7 @@
 import type {
   ApiErrorEnvelope,
+  DemoRuntimeInfo,
+  DemoRuntimeMode,
   EntryLine,
   FixtureSummary,
   LedgerEntry,
@@ -7,6 +9,8 @@ import type {
   ReplayResponse,
   SimulateTamperResponse,
   SnapshotReadyResponse,
+  ThreeWayTieOutResponse,
+  UsdcStreamResponse,
   ValidateInvoiceResponse,
   VerifyChainResponse,
   WarmingUpResponse,
@@ -28,6 +32,50 @@ type WarmupListener = (state: OriginWarmupState) => void;
 
 const warmupListeners = new Set<WarmupListener>();
 const pendingRetryWakeups = new Set<() => void>();
+
+type RuntimeListener = (info: DemoRuntimeInfo) => void;
+const runtimeListeners = new Set<RuntimeListener>();
+
+let currentRuntimeInfo: DemoRuntimeInfo = {
+  runtime: "live-origin",
+  fallbackReason: null,
+};
+
+function normalizeRuntimeHeader(raw: string | null): DemoRuntimeMode | null {
+  switch ((raw || "").trim().toLowerCase()) {
+    case "live-origin":
+      return "live-origin";
+    case "edge-fallback":
+      return "edge-fallback";
+    case "warming-up":
+      return "warming-up";
+    case "offline-simulator":
+      return "offline-simulator";
+    default:
+      return null;
+  }
+}
+
+function emitRuntimeInfo(next: DemoRuntimeInfo): void {
+  if (
+    currentRuntimeInfo.runtime === next.runtime &&
+    currentRuntimeInfo.fallbackReason === next.fallbackReason
+  ) {
+    return;
+  }
+  currentRuntimeInfo = next;
+  for (const listener of runtimeListeners) {
+    listener(next);
+  }
+}
+
+export function subscribeDemoRuntime(listener: RuntimeListener): () => void {
+  runtimeListeners.add(listener);
+  listener(currentRuntimeInfo);
+  return () => {
+    runtimeListeners.delete(listener);
+  };
+}
 
 let currentWarmupState: OriginWarmupState = {
   active: false,
@@ -155,6 +203,12 @@ async function requestJson<T>(
       cache: "no-store",
     });
 
+    const headerRuntime = normalizeRuntimeHeader(
+      response.headers.get("x-demo-runtime")
+    );
+    const fallbackReason =
+      response.headers.get("x-fallback-reason")?.trim() || null;
+
     const traceId =
       response.headers.get("x-trace-id") || traceparent.split("-")[1];
 
@@ -175,6 +229,10 @@ async function requestJson<T>(
       (parsed as { status?: string }).status === "warming_up";
 
     if (response.status === 202 || isWarmingPayload) {
+      emitRuntimeInfo({
+        runtime: headerRuntime || "warming-up",
+        fallbackReason,
+      });
       const warming = (parsed ?? {}) as Partial<WarmingUpResponse>;
       const retryAfterMs = Math.min(
         5000,
@@ -233,6 +291,9 @@ async function requestJson<T>(
     }
 
     if (!response.ok) {
+      if (headerRuntime) {
+        emitRuntimeInfo({ runtime: headerRuntime, fallbackReason });
+      }
       const env = parsed as ApiErrorEnvelope | null;
       throw new ApiClientError(
         response.status,
@@ -242,6 +303,11 @@ async function requestJson<T>(
         env?.error?.retry_after_seconds
       );
     }
+
+    emitRuntimeInfo({
+      runtime: headerRuntime || "live-origin",
+      fallbackReason,
+    });
 
     return {
       status: response.status,
@@ -378,12 +444,45 @@ export async function fetchFixtures(): Promise<FixtureSummary[]> {
 }
 
 export async function validateInvoice(input: {
-  format: "xml" | "json";
-  profile: "auto" | "peppol_bis_3" | "eu_vida" | "jp_pint";
+  format: "xml" | "json" | "qr_bill";
+  profile:
+    | "auto"
+    | "peppol_bis_3"
+    | "eu_vida"
+    | "jp_pint"
+    | "ehf_3_0"
+    | "iso20022_pacs008"
+    | "swiss_qr_bill";
   payload: string;
   commit_to_ledger?: boolean;
 }): Promise<ValidateInvoiceResponse> {
   const res = await requestJson<ValidateInvoiceResponse>("/api/v1/validate", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function fetchUsdcStream(): Promise<UsdcStreamResponse> {
+  const res = await requestJson<UsdcStreamResponse>("/api/v1/chain/usdc-stream");
+  return res.data;
+}
+
+export async function reconcileUsdcTieOut(input: {
+  format: "xml" | "json" | "qr_bill";
+  profile: string;
+  payload: string;
+  usdc_log: {
+    tx_hash: string;
+    block_number: number;
+    contract?: string;
+    topics: string[];
+    data: string;
+  };
+  fx_rate_micros?: number;
+  ledger_lines?: EntryLine[];
+}): Promise<ThreeWayTieOutResponse> {
+  const res = await requestJson<ThreeWayTieOutResponse>("/api/v1/reconcile/usdc", {
     method: "POST",
     body: JSON.stringify(input),
   });

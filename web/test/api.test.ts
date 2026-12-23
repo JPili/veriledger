@@ -13,6 +13,11 @@ import {
   formatMinorUnits,
   parseNsBigInt,
 } from "../src/lib/format";
+import {
+  parseWasmTieOutResponse,
+  parseWasmValidateResponse,
+  parseWasmVerifyResponse,
+} from "../src/lib/wasmVerifier";
 
 test("parseJsonPreservingBigInts keeps 64-bit nanosecond timestamps exact", () => {
   const raw =
@@ -115,4 +120,33 @@ test("mutating requests always attach Content-Type: application/json", async () 
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test("wasmVerifier maps WASM error envelopes into structured diagnostics without undefined fields", () => {
+  const errJson = JSON.stringify({
+    valid: false,
+    error: {
+      code: "INVALID_INPUT",
+      message: "unsupported invoice format 'csv'",
+    },
+  });
+
+  const tieOut = parseWasmTieOutResponse(errJson);
+  assert.equal(tieOut.matched, false);
+  assert.equal(tieOut.document_valid, false);
+  assert.equal(tieOut.diagnostics.length, 1);
+  assert.equal(tieOut.diagnostics[0].rule_id, "INVALID_INPUT");
+  assert.equal(tieOut.diagnostics[0].severity, "ERROR");
+  assert.match(tieOut.diagnostics[0].message, /unsupported invoice format/);
+  assert.deepEqual(tieOut.ledger_lines, []);
+
+  const valOut = parseWasmValidateResponse(errJson);
+  assert.equal(valOut.valid, false);
+  assert.equal(valOut.diagnostics.length, 1);
+  assert.equal(valOut.diagnostics[0].rule_id, "INVALID_INPUT");
+  assert.deepEqual(valOut.proposed_lines, []);
+
+  const verifyOut = parseWasmVerifyResponse(errJson);
+  assert.equal(verifyOut.valid, false);
+  assert.match(verifyOut.reason || "", /INVALID_INPUT/);
 });

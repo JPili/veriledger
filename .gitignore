@@ -4,20 +4,32 @@
 
 # Environment & secrets
 .env
-.env.*
+.env*
 !.env.example
+.neon_env
+.fallback_hmac_secret
 *.pem
 *.key
 
 # Node / Next.js / Playwright (M2)
 node_modules/
+.next/
 web/.next/
+out/
 web/out/
 web/next-env.d.ts
 *.tsbuildinfo
+playwright-report/
 web/playwright-report/
+test-results/
 web/test-results/
+.wrangler/
 edge/.wrangler/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
 
 # OS / Editor / Local Design Tooling
 .impeccable/

@@ -9,9 +9,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { truncateHash } from "@/lib/format";
+import type { DemoRuntimeMode } from "@/lib/types";
 
 interface OperationalHeaderProps {
   readiness: "loading" | "warming_up" | "ready" | "error";
+  demoRuntime?: DemoRuntimeMode;
+  fallbackReason?: string | null;
   headSeq: number;
   headHash: string;
   chainValid: boolean;
@@ -26,6 +29,8 @@ interface OperationalHeaderProps {
 
 export function OperationalHeader({
   readiness,
+  demoRuntime = "live-origin",
+  fallbackReason = null,
   headSeq,
   headHash,
   chainValid,
@@ -45,6 +50,29 @@ export function OperationalHeader({
         : readiness === "error"
           ? "status-dot status-dot--err"
           : "status-dot status-dot--warn";
+
+  const effectiveRuntime: DemoRuntimeMode =
+    readiness === "warming_up"
+      ? "warming-up"
+      : readiness === "error" && demoRuntime === "live-origin"
+        ? "offline-simulator"
+        : demoRuntime;
+
+  const runtimeLabel =
+    effectiveRuntime === "live-origin"
+      ? "LIVE ORIGIN"
+      : effectiveRuntime === "edge-fallback"
+        ? "EDGE FALLBACK"
+        : effectiveRuntime === "warming-up"
+          ? "WARMING UP (202)"
+          : "OFFLINE SIMULATOR";
+
+  const runtimeDot =
+    effectiveRuntime === "live-origin"
+      ? "status-dot status-dot--ok"
+      : effectiveRuntime === "edge-fallback" || effectiveRuntime === "warming-up"
+        ? "status-dot status-dot--warn"
+        : "status-dot status-dot--err";
 
   const integrityBroken = tamperActive || !chainValid;
   const integrityDot = integrityBroken
@@ -104,6 +132,19 @@ export function OperationalHeader({
         </div>
 
         <div className="control-cluster">
+          <div
+            className="snapshot-chip"
+            data-testid="runtime-mode-chip"
+            title={
+              fallbackReason
+                ? `X-Demo-Runtime: ${effectiveRuntime} (${fallbackReason})`
+                : `X-Demo-Runtime: ${effectiveRuntime}`
+            }
+          >
+            <span className={runtimeDot} aria-hidden="true" />
+            <span>{runtimeLabel}</span>
+          </div>
+
           <div
             className="snapshot-chip"
             data-testid="readiness-chip"

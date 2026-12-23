@@ -25,9 +25,15 @@ export function InvoiceValidatorSandbox({
 }: InvoiceValidatorSandboxProps) {
   const [fixtures, setFixtures] = useState<FixtureSummary[]>(initialFixtures);
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>("");
-  const [format, setFormat] = useState<"xml" | "json">("xml");
+  const [format, setFormat] = useState<"xml" | "json" | "qr_bill">("xml");
   const [profile, setProfile] = useState<
-    "auto" | "peppol_bis_3" | "eu_vida" | "jp_pint"
+    | "auto"
+    | "peppol_bis_3"
+    | "eu_vida"
+    | "jp_pint"
+    | "ehf_3_0"
+    | "iso20022_pacs008"
+    | "swiss_qr_bill"
   >("auto");
   const [payload, setPayload] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -160,11 +166,14 @@ export function InvoiceValidatorSandbox({
                 id="validator-format"
                 className="field-select"
                 value={format}
-                onChange={(e) => setFormat(e.target.value as "xml" | "json")}
+                onChange={(e) =>
+                  setFormat(e.target.value as "xml" | "json" | "qr_bill")
+                }
                 data-testid="select-validator-format"
               >
-                <option value="xml">UBL 2.1 XML</option>
+                <option value="xml">UBL 2.1 / ISO 20022 XML</option>
                 <option value="json">Structured JSON</option>
+                <option value="qr_bill">Swiss QR-bill (SPC/0200)</option>
               </select>
             </div>
 
@@ -183,6 +192,9 @@ export function InvoiceValidatorSandbox({
                       | "peppol_bis_3"
                       | "eu_vida"
                       | "jp_pint"
+                      | "ehf_3_0"
+                      | "iso20022_pacs008"
+                      | "swiss_qr_bill"
                   )
                 }
                 data-testid="select-validator-profile"
@@ -191,6 +203,9 @@ export function InvoiceValidatorSandbox({
                 <option value="peppol_bis_3">Peppol BIS 3.0 (EN 16931)</option>
                 <option value="eu_vida">EU ViDA DRR</option>
                 <option value="jp_pint">JP-PINT (Qualified Invoice)</option>
+                <option value="ehf_3_0">Norwegian EHF 3.0 (NOK)</option>
+                <option value="iso20022_pacs008">ISO 20022 pacs.008.001.*</option>
+                <option value="swiss_qr_bill">Swiss QR-bill (SPC 0200)</option>
               </select>
             </div>
           </div>

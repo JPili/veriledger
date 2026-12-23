@@ -1,11 +1,16 @@
+[workspace]
+members = [".", "crates/veriledger-core", "crates/veriledger-wasm"]
+resolver = "3"
+
 [package]
 name = "veriledger"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked i64 double-entry accounting, Peppol/EU ViDA/JP-PINT validation, and pure-HTTP dual OpenTelemetry."
+description = "Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked i64 double-entry accounting, Peppol/EU ViDA/JP-PINT/EHF/ISO 20022/Swiss QR-bill validation, and pure-HTTP dual OpenTelemetry."
 
 [dependencies]
+veriledger-core = { path = "crates/veriledger-core" }
 async-trait = "0.1"
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
@@ -49,3 +54,6 @@ harness = false
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package.veriledger-wasm]
+opt-level = "z"

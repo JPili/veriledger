@@ -51,10 +51,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain (fmt + clippy)
+      - name: Install Rust toolchain (fmt + clippy + wasm32)
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -67,13 +68,33 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Rust format check
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
 
       - name: Rust Clippy lint gate
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Rust unit, proptest (>=10k), and in-memory integration tests
-        run: cargo test --all-targets
+      - name: Rust workspace unit, proptest (>=10k), and in-memory integration tests
+        run: cargo test --workspace --all-targets
+
+      - name: Build WASM verifier (< 350 KB gzipped) & stage into web/public/wasm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
+            wasm-pack build crates/veriledger-wasm --target web --release --out-dir ../../web/public/wasm --out-name veriledger_core
+          rm -f web/public/wasm/.gitignore web/public/wasm/package.json web/public/wasm/README.md
+          wasm-opt -Oz web/public/wasm/veriledger_core_bg.wasm -o web/public/wasm/veriledger_core_bg.wasm
+          GZ_BYTES=$(gzip -9 -c web/public/wasm/veriledger_core_bg.wasm | wc -c)
+          echo "veriledger_core_bg.wasm gzipped bytes: $GZ_BYTES"
+          test "$GZ_BYTES" -lt 358400
+
+      - name: Upload built WASM verifier artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriledger-wasm
+          path: web/public/wasm/
+          if-no-files-found: error
 
       - name: Live PostgreSQL triggers & Redpanda re-hydrator integration tests
         env:
@@ -164,10 +185,216 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  buf-contracts:
+    name: Protobuf Buf Lint & Breaking Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Buf lint
+        run: npx --yes @bufbuild/buf lint
+
+      - name: Buf breaking against parent commit
+        run: |
+          PREV_SHA=$(git rev-parse HEAD^ 2>/dev/null || true)
+          if [ -n "$PREV_SHA" ] && git cat-file -e "${PREV_SHA}:buf.yaml" 2>/dev/null; then
+            npx --yes @bufbuild/buf breaking --against ".git#ref=${PREV_SHA}"
+          else
+            echo "Skipping buf breaking: no prior commit with buf.yaml"
+          fi
+
+  kani-formal:
+    name: AWS Kani Formal Proofs & Mutation Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Kani verifier
+        uses: model-checking/kani-github-action@v1
+        with:
+          kani-version: latest
+          command: "cargo-kani"
+          args: "--version"
+
+      - name: Run Kani mutation verification script
+        run: ./scripts/verify_kani_mutations.sh
+
+  clickhouse-sink:
+    name: Kafka -> ClickHouse Analytical Sink & MV Parity
+    runs-on: ubuntu-latest
+
+    services:
+      redpanda:
+        image: redpandadata/redpanda:latest
+        ports:
+          - 9092:9092
+          - 18081:8081
+        options: >-
+          --health-cmd "rpk cluster health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 10s
+
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8-alpine
+        ports:
+          - 8123:8123
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 5s
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install sink dependencies
+        run: pip install --no-cache-dir -r analytics/clickhouse/requirements.txt
+
+      - name: Run offline unit tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -B -m unittest analytics/clickhouse/test_sink.py
+
+      - name: Apply ClickHouse schema, ingest multi-currency Karapace events, and verify queries.sql
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -B - <<'PY'
+          import json
+          import subprocess
+          import sys
+          import urllib.request
+          from pathlib import Path
+          from kafka import KafkaProducer
+
+          sys.path.insert(0, "analytics/clickhouse")
+          import sink
+
+          ch_url = "http://127.0.0.1:8123"
+
+          def ch_exec(sql: str) -> str:
+              req = urllib.request.Request(f"{ch_url}/", data=sql.encode("utf-8"), method="POST")
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  return resp.read().decode("utf-8")
+
+          schema_sql = Path("analytics/clickhouse/schema.sql").read_text(encoding="utf-8")
+          for stmt in [s.strip() for s in schema_sql.split(";") if s.strip()]:
+              ch_exec(stmt)
+
+          ts1 = "2026-12-18T00:00:00.000000Z"
+          cj1 = '{"idempotency_key":"ci-multi-1"}'
+          h1 = sink.compute_entry_hash(sink.GENESIS_PREV_HASH, 1, cj1, ts1)
+          e1 = {
+              "seq": 1,
+              "idempotency_key": "ci-multi-1",
+              "source_service": "veriledger-ci",
+              "correlation_id": "corr-1",
+              "prev_hash": sink.GENESIS_PREV_HASH,
+              "entry_hash": h1,
+              "canonical_json": cj1,
+              "timestamp_utc": ts1,
+              "lines": [
+                  {"account_code": "1000:Cash", "direction": "DEBIT", "amount_cents": 1200, "currency": "EUR"},
+                  {"account_code": "4000:Rev", "direction": "CREDIT", "amount_cents": 1200, "currency": "EUR"},
+                  {"account_code": "1001:CashNOK", "direction": "DEBIT", "amount_cents": 5000, "currency": "NOK"},
+                  {"account_code": "4001:RevNOK", "direction": "CREDIT", "amount_cents": 5000, "currency": "NOK"},
+              ],
+              "metadata": {},
+              "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+          }
+
+          ts2 = "2026-12-18T00:00:05.000000Z"
+          cj2 = '{"idempotency_key":"ci-usd-2"}'
+          h2 = sink.compute_entry_hash(h1, 2, cj2, ts2)
+          e2 = {
+              "seq": 2,
+              "idempotency_key": "ci-usd-2",
+              "source_service": "veriledger-ci",
+              "correlation_id": "corr-2",
+              "prev_hash": h1,
+              "entry_hash": h2,
+              "canonical_json": cj2,
+              "timestamp_utc": ts2,
+              "lines": [
+                  {"account_code": "1002:CashUSD", "direction": "DEBIT", "amount_cents": 2500, "currency": "USD"},
+                  {"account_code": "4002:RevUSD", "direction": "CREDIT", "amount_cents": 2500, "currency": "USD"},
+              ],
+              "metadata": {},
+          }
+
+          producer = KafkaProducer(bootstrap_servers="127.0.0.1:9092")
+          for payload in (e1, e2):
+              wire = b"\x00" + (1).to_bytes(4, "big") + json.dumps(payload).encode("utf-8")
+              producer.send("veriledger.audit.v1", value=wire).get(timeout=10)
+          producer.flush()
+          producer.close()
+
+          subprocess.run(
+              [
+                  sys.executable,
+                  "-B",
+                  "analytics/clickhouse/sink.py",
+                  "--once",
+                  "--brokers",
+                  "127.0.0.1:9092",
+                  "--topic",
+                  "veriledger.audit.v1",
+                  "--clickhouse-url",
+                  ch_url,
+              ],
+              check=True,
+          )
+
+          queries_raw = Path("analytics/clickhouse/queries.sql").read_text(encoding="utf-8")
+          queries = [q.strip() for q in queries_raw.split(";") if q.strip()]
+          assert len(queries) == 4, f"Expected 4 queries, got {len(queries)}"
+
+          q1 = json.loads(ch_exec(f"{queries[0]} FORMAT JSON"))["data"]
+          assert len(q1) == 3, f"Expected 3 currency rows in q1, got {q1}"
+          assert all(int(r["imbalance_cents"]) == 0 for r in q1), q1
+
+          q2 = json.loads(ch_exec(f"{queries[1]} FORMAT JSON"))["data"]
+          assert sum(int(r["distinct_entries"]) for r in q2) == 2, q2
+          assert sum(int(r["posting_count"]) for r in q2) == 3, q2
+          assert all(int(r["imbalance_cents"]) == 0 for r in q2), q2
+
+          q3 = json.loads(ch_exec(f"{queries[2]} FORMAT JSON"))["data"]
+          assert int(q3[0]["postings"]) == 3, q3
+
+          q4 = json.loads(ch_exec(f"{queries[3]} FORMAT JSON"))["data"][0]
+          assert int(q4["unique_seqs"]) == 2, q4
+          assert int(q4["sequence_contiguous"]) == 1, q4
+
+          alerts = json.loads(ch_exec("SELECT count() AS cnt FROM veriledger_integrity_alerts FORMAT JSON"))["data"][0]
+          assert int(alerts["cnt"]) == 0, alerts
+          print("ClickHouse sink CI verification passed:", q4)
+          PY
+
   docker:
     name: Distroless Image Build, Trivy Scan & GHCR Push
     runs-on: ubuntu-latest
-    needs: [verify, security]
+    needs: [verify, security, buf-contracts, kani-formal, clickhouse-sink]
 
     steps:
       - name: Checkout repository

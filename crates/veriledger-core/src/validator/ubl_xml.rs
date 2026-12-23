@@ -1,10 +1,10 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion, escape::resolve_predefined_entity};
 
-use crate::error::LedgerError;
+use crate::error::DomainError;
 use crate::validator::{ParsedInvoice, ParsedInvoiceLine, ParsedTaxSubtotal};
 
-pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
+pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, DomainError> {
     let mut reader = Reader::from_str(payload);
     reader.config_mut().trim_text(true);
 
@@ -60,17 +60,17 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
             Ok(Event::Text(e)) => {
                 let txt = e
                     .xml_content(xml_version)
-                    .map_err(|err| LedgerError::InvalidInput(format!("xml decode error: {err}")))?;
+                    .map_err(|err| DomainError::InvalidInput(format!("xml decode error: {err}")))?;
                 text_buf.push_str(txt.as_ref());
             }
             Ok(Event::GeneralRef(e)) => {
                 if let Some(ch) = e.resolve_char_ref().map_err(|err| {
-                    LedgerError::InvalidInput(format!("xml char ref error: {err}"))
+                    DomainError::InvalidInput(format!("xml char ref error: {err}"))
                 })? {
                     text_buf.push(ch);
                 } else {
                     let name = e.xml_content(xml_version).map_err(|err| {
-                        LedgerError::InvalidInput(format!("xml entity decode error: {err}"))
+                        DomainError::InvalidInput(format!("xml entity decode error: {err}"))
                     })?;
                     if let Some(resolved) = resolve_predefined_entity(&name) {
                         text_buf.push_str(resolved);
@@ -113,7 +113,7 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
             }
             Ok(Event::Eof) => break,
             Err(err) => {
-                return Err(LedgerError::InvalidInput(format!(
+                return Err(DomainError::InvalidInput(format!(
                     "malformed UBL XML at position {}: {err}",
                     reader.error_position()
                 )));
@@ -123,14 +123,14 @@ pub fn parse_ubl_xml(payload: &str) -> Result<ParsedInvoice, LedgerError> {
     }
 
     if !stack.is_empty() {
-        return Err(LedgerError::InvalidInput(format!(
+        return Err(DomainError::InvalidInput(format!(
             "malformed XML: unclosed element(s): {}",
             stack.join(", ")
         )));
     }
 
     if invoice.invoice_id.is_empty() && invoice.lines.is_empty() && invoice.currency.is_empty() {
-        return Err(LedgerError::InvalidInput(
+        return Err(DomainError::InvalidInput(
             "payload does not contain a recognizable UBL Invoice document".to_string(),
         ));
     }

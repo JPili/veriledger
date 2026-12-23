@@ -181,7 +181,8 @@ pub fn evaluate_invoice(invoice: &ParsedInvoice, profile: InvoiceProfile) -> Eva
         InvoiceProfile::PeppolBis3 => {}
         InvoiceProfile::EuVida => evaluate_eu_vida(invoice, &mut diagnostics),
         InvoiceProfile::JpPint => evaluate_jp_pint(invoice, &currency, &mut diagnostics),
-        InvoiceProfile::Auto => {}
+        InvoiceProfile::Ehf30 => evaluate_ehf_3_0(invoice, &currency, &mut diagnostics),
+        InvoiceProfile::Auto | InvoiceProfile::Iso20022Pacs008 | InvoiceProfile::SwissQrBill => {}
     }
 
     let valid = diagnostics.iter().all(|d| d.severity != "ERROR");
@@ -383,6 +384,117 @@ fn evaluate_jp_pint(
             }
         }
     }
+}
+
+fn evaluate_ehf_3_0(
+    invoice: &ParsedInvoice,
+    currency: &str,
+    diagnostics: &mut Vec<ValidationDiagnostic>,
+) {
+    if currency != "NOK" {
+        push_err(
+            diagnostics,
+            "EHF-30-CUR-01",
+            "Invoice.DocumentCurrencyCode",
+            format!(
+                "Norwegian EHF 3.0 requires NOK currency with 2 decimal places, got '{currency}'"
+            ),
+        );
+    }
+
+    let valid_org = invoice.supplier_endpoint_scheme.as_deref() == Some("0192")
+        && invoice
+            .supplier_endpoint_id
+            .as_deref()
+            .is_some_and(is_valid_norwegian_org_nr);
+    if !valid_org {
+        push_err(
+            diagnostics,
+            "EHF-30-ORG-01",
+            "AccountingSupplierParty.Party.EndpointID",
+            "Norwegian EHF 3.0 supplier EndpointID requires schemeID=\"0192\" and a Mod11-valid 9-digit organization number",
+        );
+    }
+
+    let requires_mva = invoice.tax_subtotals.iter().any(|sub| {
+        sub.category_code.as_deref() == Some("S")
+            || sub
+                .percent_raw
+                .as_deref()
+                .and_then(|p| parse_rate_bps(p).ok())
+                .is_some_and(|bps| bps > 0)
+    });
+    if requires_mva
+        && !invoice
+            .supplier_vat_or_reg_id
+            .as_deref()
+            .is_some_and(is_valid_norwegian_mva_id)
+    {
+        push_err(
+            diagnostics,
+            "EHF-30-MVA-01",
+            "AccountingSupplierParty.PartyTaxScheme.CompanyID",
+            "Norwegian EHF 3.0 VAT-registered supplier CompanyID must match ^NO[0-9]{9}MVA$ with a Mod11-valid organization number",
+        );
+    }
+
+    for (idx, sub) in invoice.tax_subtotals.iter().enumerate() {
+        let path = format!("TaxTotal.TaxSubtotal[{}].TaxCategory.Percent", idx + 1);
+        match sub.percent_raw.as_deref().map(parse_rate_bps) {
+            Some(Ok(2500)) | Some(Ok(1500)) | Some(Ok(1200)) => {}
+            Some(Ok(0)) if matches!(sub.category_code.as_deref(), Some("E" | "Z" | "AE" | "K")) => {
+            }
+            Some(Ok(bps)) => {
+                push_err(
+                    diagnostics,
+                    "EHF-30-TAX-01",
+                    path,
+                    format!(
+                        "Norwegian EHF 3.0 MVA rate must be 25%, 15%, 12%, or 0% (E/Z/AE/K) (got {} bps)",
+                        bps
+                    ),
+                );
+            }
+            _ => {
+                push_err(
+                    diagnostics,
+                    "EHF-30-TAX-01",
+                    path,
+                    "Norwegian EHF 3.0 MVA rate (25%, 15%, 12%, or 0%) is required",
+                );
+            }
+        }
+    }
+}
+
+fn is_valid_norwegian_org_nr(raw: &str) -> bool {
+    let bytes = raw.trim().as_bytes();
+    if bytes.len() != 9 || !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    const WEIGHTS: [u32; 8] = [3, 2, 7, 6, 5, 4, 3, 2];
+    let sum: u32 = bytes[..8]
+        .iter()
+        .zip(WEIGHTS.iter())
+        .map(|(b, w)| u32::from(b - b'0') * w)
+        .sum();
+    let rem = sum % 11;
+    if rem == 1 {
+        return false;
+    }
+    let expected = if rem == 0 { 0 } else { 11 - rem };
+    u32::from(bytes[8] - b'0') == expected
+}
+
+fn is_valid_norwegian_mva_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("NO") else {
+        return false;
+    };
+    let Some(org_nr) = rest.strip_suffix("MVA") else {
+        return false;
+    };
+    is_valid_norwegian_org_nr(org_nr)
 }
 
 fn is_valid_eu_vat(vat: &str) -> bool {

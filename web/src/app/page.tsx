@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, FileCheck2, History, Link2 } from "lucide-react";
+import {
+  Activity,
+  ArrowLeftRight,
+  Cpu,
+  FileCheck2,
+  History,
+  Link2,
+} from "lucide-react";
 import {
   ApiClientError,
   appendEntry,
   fetchSnapshot,
   resetTamper,
   simulateTamper,
+  subscribeDemoRuntime,
   subscribeOriginWarmup,
   triggerWarmupRetryNow,
   verifyChain,
@@ -15,6 +23,7 @@ import {
 } from "@/lib/api";
 import type {
   AccountBalance,
+  DemoRuntimeMode,
   EntryLine,
   FixtureSummary,
   LedgerEntry,
@@ -23,7 +32,9 @@ import type {
   ValidateInvoiceResponse,
   VerifyChainResponse,
 } from "@/lib/types";
+import { CrossRailUsdcPanel } from "@/components/CrossRailUsdcPanel";
 import { FooterNotice } from "@/components/FooterNotice";
+import { FormalWasmPanel } from "@/components/FormalWasmPanel";
 import { InvariantMatrix } from "@/components/InvariantMatrix";
 import { InvoiceValidatorSandbox } from "@/components/InvoiceValidatorSandbox";
 import { MerkleChainExplorer } from "@/components/MerkleChainExplorer";
@@ -32,9 +43,16 @@ import { ReplayWorkbench } from "@/components/ReplayWorkbench";
 import { TraceWaterfall } from "@/components/TraceWaterfall";
 import { WarmingBanner } from "@/components/WarmingBanner";
 
-type TabId = "ledger" | "replay" | "validator" | "traces";
+type TabId = "ledger" | "replay" | "validator" | "crossrail" | "formal" | "traces";
 
-const TAB_ORDER: readonly TabId[] = ["ledger", "replay", "validator", "traces"];
+const TAB_ORDER: readonly TabId[] = [
+  "ledger",
+  "replay",
+  "validator",
+  "crossrail",
+  "formal",
+  "traces",
+];
 
 export default function VeriLedgerExplorerPage() {
   const [activeTab, setActiveTab] = useState<TabId>("ledger");
@@ -73,6 +91,9 @@ export default function VeriLedgerExplorerPage() {
     useState<ValidateInvoiceResponse | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [demoRuntime, setDemoRuntime] =
+    useState<DemoRuntimeMode>("live-origin");
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
 
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -172,6 +193,13 @@ export default function VeriLedgerExplorerPage() {
     void hydrateSnapshot(0);
     return () => clearTimers();
   }, [hydrateSnapshot, clearTimers]);
+
+  useEffect(() => {
+    return subscribeDemoRuntime((info) => {
+      setDemoRuntime(info.runtime);
+      setFallbackReason(info.fallbackReason);
+    });
+  }, []);
 
   useEffect(() => {
     let tick: ReturnType<typeof setInterval> | null = null;
@@ -302,6 +330,8 @@ export default function VeriLedgerExplorerPage() {
     <div className="page-shell">
       <OperationalHeader
         readiness={readiness}
+        demoRuntime={demoRuntime}
+        fallbackReason={fallbackReason}
         headSeq={headSeq}
         headHash={headHash}
         chainValid={chainValid}
@@ -422,6 +452,42 @@ export default function VeriLedgerExplorerPage() {
 
           <button
             ref={(el) => {
+              tabRefs.current.crossrail = el;
+            }}
+            type="button"
+            role="tab"
+            id="tab-crossrail"
+            aria-selected={activeTab === "crossrail"}
+            tabIndex={activeTab === "crossrail" ? 0 : -1}
+            className="tab-btn"
+            onClick={() => setActiveTab("crossrail")}
+            onKeyDown={(e) => handleTabKeyDown(e, 3)}
+            data-testid="tab-crossrail"
+          >
+            <ArrowLeftRight size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>ISO 20022 &amp; USDC</span>
+          </button>
+
+          <button
+            ref={(el) => {
+              tabRefs.current.formal = el;
+            }}
+            type="button"
+            role="tab"
+            id="tab-formal"
+            aria-selected={activeTab === "formal"}
+            tabIndex={activeTab === "formal" ? 0 : -1}
+            className="tab-btn"
+            onClick={() => setActiveTab("formal")}
+            onKeyDown={(e) => handleTabKeyDown(e, 4)}
+            data-testid="tab-formal"
+          >
+            <Cpu size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Kani &amp; WASM</span>
+          </button>
+
+          <button
+            ref={(el) => {
               tabRefs.current.traces = el;
             }}
             type="button"
@@ -431,7 +497,7 @@ export default function VeriLedgerExplorerPage() {
             tabIndex={activeTab === "traces" ? 0 : -1}
             className="tab-btn"
             onClick={() => setActiveTab("traces")}
-            onKeyDown={(e) => handleTabKeyDown(e, 3)}
+            onKeyDown={(e) => handleTabKeyDown(e, 5)}
             data-testid="tab-traces"
           >
             <Activity size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -473,6 +539,18 @@ export default function VeriLedgerExplorerPage() {
                 void hydrateSnapshot(0);
               }}
             />
+          </div>
+        )}
+
+        {activeTab === "crossrail" && (
+          <div role="tabpanel" aria-labelledby="tab-crossrail">
+            <CrossRailUsdcPanel />
+          </div>
+        )}
+
+        {activeTab === "formal" && (
+          <div role="tabpanel" aria-labelledby="tab-formal">
+            <FormalWasmPanel entries={entries} />
           </div>
         )}
 

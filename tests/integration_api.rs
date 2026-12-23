@@ -777,3 +777,156 @@ async fn unresolvable_dns_kafka_broker_degrades_gracefully_with_public_tls() {
 
     let _ = shutdown_tx.send(true);
 }
+
+#[tokio::test]
+async fn rest_validate_ehf_3_0_explicit_and_auto_profiles() {
+    let (state, _broker, shutdown_tx) = make_test_state();
+    let app = build_router(Arc::clone(&state), &[], None);
+
+    let valid_xml = include_str!("../fixtures/invoices/ehf_3_0_valid.xml");
+    let invalid_xml = include_str!("../fixtures/invoices/ehf_3_0_invalid_org.xml");
+
+    for profile in ["ehf_3_0", "auto"] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/validate")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "format": "xml",
+                            "profile": profile,
+                            "payload": valid_xml,
+                            "commit_to_ledger": profile == "ehf_3_0",
+                            "idempotency_key": format!("ehf-api-test-{profile}")
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_json(resp).await;
+        assert_eq!(body["valid"], true);
+        assert_eq!(body["profile"], "ehf_3_0");
+        assert_eq!(body["currency"], "NOK");
+        assert_eq!(body["total_cents"], 1_500_000);
+        assert_eq!(body["tax_total_cents"], 300_000);
+        if profile == "ehf_3_0" {
+            assert_eq!(body["committed_entry"]["seq"], 1);
+        }
+    }
+
+    let invalid_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/validate")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "format": "xml",
+                        "profile": "ehf_3_0",
+                        "payload": invalid_xml
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid_resp.status(), StatusCode::OK);
+    let inv_body = body_json(invalid_resp).await;
+    assert_eq!(inv_body["valid"], false);
+    assert_eq!(inv_body["profile"], "ehf_3_0");
+    let rule_ids: Vec<&str> = inv_body["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["rule_id"].as_str())
+        .collect();
+    assert!(rule_ids.contains(&"EHF-30-ORG-01"));
+    assert!(rule_ids.contains(&"EHF-30-MVA-01"));
+
+    let _ = shutdown_tx.send(true);
+}
+
+#[tokio::test]
+async fn idle_polling_defaults_false_and_outbox_wakes_strictly_on_notify() {
+    let cfg = veriledger::config::AppConfig::from_env();
+    assert!(!cfg.idle_polling);
+
+    let (state, broker, shutdown_tx) = make_test_state();
+    let relay = state.outbox_relay.clone().with_idle_polling(false);
+    let relay_handle = relay.spawn(shutdown_tx.subscribe());
+
+    // Idle wait > 500ms must produce 0 broker records when no entry is appended.
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(broker.records_snapshot().await.len(), 0);
+
+    let ctx = veriledger::telemetry::traceparent::TraceContext::from_header_or_new(None);
+    state
+        .append_entry(
+            veriledger::domain::AppendEntryInput {
+                idempotency_key: "event-driven-outbox-1".to_string(),
+                source_service: "idle-kill-test".to_string(),
+                correlation_id: "corr-idle-1".to_string(),
+                lines: vec![
+                    veriledger::domain::accounting::EntryLine {
+                        account_code: "1000:Cash".to_string(),
+                        direction: veriledger::domain::accounting::Direction::Debit,
+                        amount_cents: 1000,
+                        currency: "USD".to_string(),
+                    },
+                    veriledger::domain::accounting::EntryLine {
+                        account_code: "4000:Rev".to_string(),
+                        direction: veriledger::domain::accounting::Direction::Credit,
+                        amount_cents: 1000,
+                        currency: "USD".to_string(),
+                    },
+                ],
+                metadata: json!({}),
+            },
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    // Event-driven wakeup flushes immediately.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(broker.records_snapshot().await.len(), 1);
+
+    let _ = shutdown_tx.send(true);
+    let _ = relay_handle.await;
+}
+
+#[tokio::test]
+async fn rest_usdc_stream_and_runtime_header_work() {
+    let (state, _broker, shutdown_tx) = make_test_state();
+    let app = build_router(Arc::clone(&state), &[], None);
+
+    let stream_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/chain/usdc-stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stream_resp.status(), StatusCode::OK);
+    assert_eq!(
+        stream_resp.headers().get("x-demo-runtime").unwrap(),
+        "live-origin"
+    );
+    let sb = body_json(stream_resp).await;
+    assert_eq!(sb["network"], "base-sepolia");
+    assert_eq!(sb["contract"], "0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+    assert_eq!(sb["reorg_detected"], false);
+
+    let _ = shutdown_tx.send(true);
+}

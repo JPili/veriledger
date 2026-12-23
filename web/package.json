@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build",
     "typecheck": "tsc --noEmit --strict",
-    "test": "OUT=\"${TMPDIR:-/tmp}/veriledger-web-test-$$\"; trap 'rm -rf \"$OUT\"' EXIT; tsc --target ES2022 --module commonjs --moduleResolution node --esModuleInterop --skipLibCheck --strict --outDir \"$OUT\" src/lib/types.ts src/lib/format.ts src/lib/api.ts test/api.test.ts && node --test \"$OUT/test/api.test.js\"",
+    "test": "OUT=\"${TMPDIR:-/tmp}/veriledger-web-test-$$\"; trap 'rm -rf \"$OUT\"' EXIT; tsc --target ES2022 --module commonjs --moduleResolution node --esModuleInterop --skipLibCheck --strict --outDir \"$OUT\" src/lib/types.ts src/lib/format.ts src/lib/api.ts src/lib/wasmVerifier.ts test/api.test.ts && node --test \"$OUT/test/api.test.js\"",
     "test:e2e": "playwright test --config playwright.config.ts"
   },
   "dependencies": {

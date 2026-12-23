@@ -2,6 +2,7 @@ use axum::http::StatusCode;
 use serde::Serialize;
 use thiserror::Error;
 use tonic::Status;
+use veriledger_core::error::DomainError;
 
 #[derive(Debug, Error)]
 pub enum LedgerError {
@@ -118,6 +119,25 @@ impl LedgerError {
                 details: None,
             },
             trace_id: trace_id.into(),
+        }
+    }
+}
+
+impl From<DomainError> for LedgerError {
+    fn from(err: DomainError) -> Self {
+        match err {
+            DomainError::Validation { code, message } => Self::Validation { code, message },
+            DomainError::UnbalancedEntry {
+                currency,
+                debit_cents,
+                credit_cents,
+            } => Self::UnbalancedEntry {
+                currency,
+                debit_cents,
+                credit_cents,
+            },
+            DomainError::IntegerOverflow { currency } => Self::IntegerOverflow { currency },
+            DomainError::InvalidInput(msg) => Self::InvalidInput(msg),
         }
     }
 }

@@ -19,6 +19,9 @@ use crate::error::LedgerError;
 use crate::telemetry::now_unix_ns;
 use crate::telemetry::traceparent::{TraceContext, redact_header_value};
 use crate::validator::builtin_fixtures;
+use crate::validator::usdc_reconcile::{
+    BASE_SEPOLIA_USDC_CONTRACT, ReconcileUsdcRequest, reconcile_document_with_usdc,
+};
 use crate::{AppReadiness, AppState};
 
 const MAX_BODY_BYTES: usize = 512 * 1024;
@@ -119,6 +122,8 @@ pub fn build_router(
         .route("/api/v1/replay", get(replay))
         .route("/api/v1/validate/fixtures", get(list_fixtures))
         .route("/api/v1/validate", post(validate_invoice))
+        .route("/api/v1/reconcile/usdc", post(reconcile_usdc))
+        .route("/api/v1/chain/usdc-stream", get(usdc_stream))
         .route("/api/v1/traces", get(list_traces))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(cors)
@@ -224,6 +229,9 @@ async fn traceparent_middleware(
         resp.headers_mut()
             .insert(HeaderName::from_static("traceparent"), hv);
     }
+    resp.headers_mut()
+        .entry(HeaderName::from_static("x-demo-runtime"))
+        .or_insert_with(|| HeaderValue::from_static("live-origin"));
 
     let status_code = resp.status().as_u16();
     let span_status = if status_code >= 500 { "ERROR" } else { "OK" };
@@ -484,4 +492,62 @@ async fn list_traces(
         Ok(spans) => (StatusCode::OK, Json(spans)).into_response(),
         Err(err) => error_response(err, &child.trace_id),
     }
+}
+
+async fn reconcile_usdc(Extension(trace_ctx): Extension<TraceContext>, body: Bytes) -> Response {
+    let child = trace_ctx.child();
+    let req: ReconcileUsdcRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(err) => {
+            return error_response(
+                LedgerError::InvalidInput(format!("invalid JSON body: {err}")),
+                &child.trace_id,
+            );
+        }
+    };
+    match reconcile_document_with_usdc(&req) {
+        Ok(out) => (StatusCode::OK, Json(out)).into_response(),
+        Err(err) => error_response(LedgerError::from(err), &child.trace_id),
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct UsdcWindowBlocks {
+    from: u64,
+    to: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct UsdcTransferItem {
+    tx_hash: String,
+    block_number: u64,
+    from: String,
+    to: String,
+    amount_usdc: String,
+    basescan_url: String,
+    status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct UsdcStreamResponse {
+    network: &'static str,
+    contract: &'static str,
+    window_blocks: UsdcWindowBlocks,
+    rpc_used: &'static str,
+    reorg_detected: bool,
+    transfers: Vec<UsdcTransferItem>,
+}
+
+async fn usdc_stream() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        Json(UsdcStreamResponse {
+            network: "base-sepolia",
+            contract: BASE_SEPOLIA_USDC_CONTRACT,
+            window_blocks: UsdcWindowBlocks { from: 0, to: 0 },
+            rpc_used: "origin-local (edge cron polls Base-Sepolia)",
+            reorg_detected: false,
+            transfers: Vec::new(),
+        }),
+    )
 }

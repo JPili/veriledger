@@ -1,0 +1,223 @@
+use sha2::{Digest, Sha256};
+
+use crate::domain::{LedgerEntry, VerificationResult};
+use crate::error::DomainError;
+
+pub const GENESIS_PREV_HASH: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Writes `prev_hash || seq || len(canonical_json) || canonical_json || len(timestamp_utc) || timestamp_utc`
+/// without heap allocation so Kani can prove framing injectivity directly.
+pub fn write_entry_preimage(
+    prev_hash: &[u8],
+    seq: u64,
+    canonical_json: &[u8],
+    timestamp_utc: &[u8],
+    mut out: impl FnMut(&[u8]),
+) {
+    out(prev_hash);
+    out(&seq.to_be_bytes());
+    out(&(canonical_json.len() as u32).to_be_bytes());
+    out(canonical_json);
+    out(&(timestamp_utc.len() as u32).to_be_bytes());
+    out(timestamp_utc);
+}
+
+pub fn encode_entry_preimage_buf<const N: usize>(
+    prev_hash: &[u8],
+    seq: u64,
+    canonical_json: &[u8],
+    timestamp_utc: &[u8],
+) -> Option<([u8; N], usize)> {
+    let total_len = prev_hash
+        .len()
+        .checked_add(8)?
+        .checked_add(4)?
+        .checked_add(canonical_json.len())?
+        .checked_add(4)?
+        .checked_add(timestamp_utc.len())?;
+    if total_len > N {
+        return None;
+    }
+    let mut buf = [0u8; N];
+    let mut offset = 0usize;
+    write_entry_preimage(prev_hash, seq, canonical_json, timestamp_utc, |chunk| {
+        let end = offset + chunk.len();
+        buf[offset..end].copy_from_slice(chunk);
+        offset = end;
+    });
+    Some((buf, offset))
+}
+
+/// Computes `SHA256(prev_hash || seq || canonical_json || timestamp_utc)` with explicit
+/// length framing on variable-length segments to guarantee injective preimage encoding.
+pub fn compute_entry_hash(
+    prev_hash: &str,
+    seq: u64,
+    canonical_json: &str,
+    timestamp_utc: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    write_entry_preimage(
+        prev_hash.as_bytes(),
+        seq,
+        canonical_json.as_bytes(),
+        timestamp_utc.as_bytes(),
+        |chunk| hasher.update(chunk),
+    );
+    hex::encode(hasher.finalize())
+}
+
+pub struct ChainVerifier {
+    expected_seq: u64,
+    expected_prev_hash: String,
+    checked_count: u64,
+    head_seq: u64,
+    head_hash: String,
+}
+
+impl Default for ChainVerifier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChainVerifier {
+    pub fn new() -> Self {
+        Self {
+            expected_seq: 1,
+            expected_prev_hash: GENESIS_PREV_HASH.to_string(),
+            checked_count: 0,
+            head_seq: 0,
+            head_hash: GENESIS_PREV_HASH.to_string(),
+        }
+    }
+
+    pub fn step(&mut self, entry: &LedgerEntry) -> Option<VerificationResult> {
+        if entry.seq != self.expected_seq {
+            return Some(VerificationResult {
+                valid: false,
+                checked_count: self.checked_count,
+                head_seq: self.head_seq,
+                head_hash: self.head_hash.clone(),
+                corrupted_seq: Some(self.expected_seq),
+                expected_hash: Some(self.expected_prev_hash.clone()),
+                actual_hash: Some(entry.entry_hash.clone()),
+                reason: Some(format!(
+                    "sequence gap: expected seq {}, found {}",
+                    self.expected_seq, entry.seq
+                )),
+            });
+        }
+
+        if entry.prev_hash != self.expected_prev_hash {
+            return Some(VerificationResult {
+                valid: false,
+                checked_count: self.checked_count,
+                head_seq: self.head_seq,
+                head_hash: self.head_hash.clone(),
+                corrupted_seq: Some(entry.seq),
+                expected_hash: Some(self.expected_prev_hash.clone()),
+                actual_hash: Some(entry.prev_hash.clone()),
+                reason: Some(format!(
+                    "prev_hash mismatch at seq {}: expected {}, found {}",
+                    entry.seq, self.expected_prev_hash, entry.prev_hash
+                )),
+            });
+        }
+
+        let recomputed = compute_entry_hash(
+            &entry.prev_hash,
+            entry.seq,
+            &entry.canonical_json,
+            &entry.timestamp_utc,
+        );
+
+        if entry.entry_hash != recomputed {
+            return Some(VerificationResult {
+                valid: false,
+                checked_count: self.checked_count,
+                head_seq: self.head_seq,
+                head_hash: self.head_hash.clone(),
+                corrupted_seq: Some(entry.seq),
+                expected_hash: Some(recomputed),
+                actual_hash: Some(entry.entry_hash.clone()),
+                reason: Some(format!(
+                    "entry_hash mismatch at seq {}: content altered after commit",
+                    entry.seq
+                )),
+            });
+        }
+
+        self.checked_count += 1;
+        self.expected_seq += 1;
+        self.expected_prev_hash = entry.entry_hash.clone();
+        self.head_seq = entry.seq;
+        self.head_hash = entry.entry_hash.clone();
+        None
+    }
+
+    pub fn finish(self) -> VerificationResult {
+        VerificationResult {
+            valid: true,
+            checked_count: self.checked_count,
+            head_seq: self.head_seq,
+            head_hash: self.head_hash,
+            corrupted_seq: None,
+            expected_hash: None,
+            actual_hash: None,
+            reason: None,
+        }
+    }
+}
+
+pub fn verify_entries<'a>(
+    entries: impl IntoIterator<Item = &'a LedgerEntry>,
+) -> VerificationResult {
+    let mut verifier = ChainVerifier::new();
+    for entry in entries {
+        if let Some(failure) = verifier.step(entry) {
+            return failure;
+        }
+    }
+    verifier.finish()
+}
+
+/// Flips 1 safe ASCII bit (`b < 0x80 && (b ^ 0x01) in 0x20..=0x7E`) so UTF-8 and Postgres TEXT
+/// remain strictly valid while breaking the SHA-256 preimage at that exact entry.
+pub fn flip_safe_ascii_bit(input: &str) -> Result<(String, String, String), DomainError> {
+    let mut bytes = input.as_bytes().to_vec();
+    let idx = bytes
+        .iter()
+        .position(|&b| {
+            let flipped = b ^ 0x01;
+            b < 0x80 && (0x20..=0x7E).contains(&flipped)
+        })
+        .ok_or_else(|| {
+            DomainError::InvalidInput("no safe printable ASCII byte available to flip".to_string())
+        })?;
+
+    bytes[idx] ^= 0x01;
+    let mutated = String::from_utf8(bytes)
+        .map_err(|e| DomainError::InvalidInput(format!("utf8 invariant failed: {e}")))?;
+
+    let start = idx.saturating_sub(16);
+    let end_before = (idx + 24).min(input.len());
+    let end_after = (idx + 24).min(mutated.len());
+
+    // Snap slice boundaries to UTF-8 char boundaries safely
+    let before_snippet = safe_slice(input, start, end_before);
+    let after_snippet = safe_slice(&mutated, start, end_after);
+
+    Ok((mutated, before_snippet, after_snippet))
+}
+
+fn safe_slice(s: &str, mut start: usize, mut end: usize) -> String {
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    while end > start && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.get(start..end).unwrap_or(s).to_string()
+}

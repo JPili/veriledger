@@ -23,6 +23,7 @@ pub struct AppConfig {
     pub static_dir: Option<String>,
     pub service_name: String,
     pub origin_shared_secret: Option<String>,
+    pub idle_polling: bool,
 }
 
 impl AppConfig {
@@ -53,6 +54,10 @@ impl AppConfig {
             .unwrap_or(30)
             .clamp(1, 600);
 
+        let idle_polling = non_empty_env("VERILEDGER_IDLE_POLLING")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+            .unwrap_or(false);
+
         Self {
             http_addr: non_empty_env("HTTP_ADDR").unwrap_or_else(|| "127.0.0.1:8081".to_string()),
             grpc_addr: non_empty_env("GRPC_ADDR").unwrap_or_else(|| "127.0.0.1:50051".to_string()),
@@ -79,6 +84,7 @@ impl AppConfig {
                 .unwrap_or_else(|| "veriledger".to_string()),
             origin_shared_secret: non_empty_env("ORIGIN_SHARED_SECRET")
                 .or_else(|| non_empty_env("ORIGIN_SECRET")),
+            idle_polling,
         }
     }
 }

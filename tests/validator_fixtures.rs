@@ -120,3 +120,74 @@ fn jp_pint_auto_detects_short_jp_pint_customization_id() {
     assert_eq!(outcome.total_cents, 16_400);
     assert_eq!(outcome.tax_total_cents, 1_400);
 }
+
+#[test]
+fn ehf_3_0_valid_auto_and_explicit_profiles_produce_balanced_nok_lines() {
+    let xml = include_str!("../fixtures/invoices/ehf_3_0_valid.xml");
+    for profile in [InvoiceProfile::Auto, InvoiceProfile::Ehf30] {
+        let outcome = validate_invoice_payload(InvoiceFormat::Xml, profile, xml)
+            .expect("ehf_3_0_valid parses cleanly");
+        assert!(
+            outcome.valid,
+            "expected ehf_3_0_valid to pass for {profile:?}: {:?}",
+            outcome.diagnostics
+        );
+        assert_eq!(outcome.profile, "ehf_3_0");
+        assert_eq!(outcome.currency, "NOK");
+        assert_eq!(outcome.total_cents, 1_500_000);
+        assert_eq!(outcome.tax_total_cents, 300_000);
+        validate_lines(&outcome.proposed_lines)
+            .expect("proposed_lines must satisfy double-entry conservation");
+    }
+}
+
+#[test]
+fn ehf_3_0_invalid_org_and_bad_rates_emit_expected_diagnostics() {
+    let bad_org = include_str!("../fixtures/invoices/ehf_3_0_invalid_org.xml");
+    for profile in [InvoiceProfile::Auto, InvoiceProfile::Ehf30] {
+        let outcome = validate_invoice_payload(InvoiceFormat::Xml, profile, bad_org)
+            .expect("ehf_3_0_invalid_org parses cleanly");
+        assert!(!outcome.valid);
+        assert_eq!(outcome.profile, "ehf_3_0");
+        assert!(
+            outcome
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id == "EHF-30-ORG-01")
+        );
+        assert!(
+            outcome
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id == "EHF-30-MVA-01")
+        );
+    }
+
+    let bad_rate = include_str!("../fixtures/invoices/ehf_3_0_valid.xml").replace(
+        "<cbc:Percent>25</cbc:Percent>",
+        "<cbc:Percent>21</cbc:Percent>",
+    );
+    let rate_out = validate_invoice_payload(InvoiceFormat::Xml, InvoiceProfile::Ehf30, &bad_rate)
+        .expect("bad_rate parses");
+    assert!(!rate_out.valid);
+    assert!(
+        rate_out
+            .diagnostics
+            .iter()
+            .any(|d| d.rule_id == "EHF-30-TAX-01")
+    );
+
+    let bad_cur = include_str!("../fixtures/invoices/ehf_3_0_valid.xml").replace(
+        "<cbc:DocumentCurrencyCode>NOK</cbc:DocumentCurrencyCode>",
+        "<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>",
+    );
+    let cur_out = validate_invoice_payload(InvoiceFormat::Xml, InvoiceProfile::Ehf30, &bad_cur)
+        .expect("bad_cur parses");
+    assert!(!cur_out.valid);
+    assert!(
+        cur_out
+            .diagnostics
+            .iter()
+            .any(|d| d.rule_id == "EHF-30-CUR-01")
+    );
+}

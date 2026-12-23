@@ -1,3 +1,14 @@
+export type DemoRuntimeMode =
+  | "live-origin"
+  | "edge-fallback"
+  | "warming-up"
+  | "offline-simulator";
+
+export interface DemoRuntimeInfo {
+  runtime: DemoRuntimeMode;
+  fallbackReason: string | null;
+}
+
 export type Direction = "DEBIT" | "CREDIT";
 
 export interface EntryLine {
@@ -51,6 +62,54 @@ export interface FixtureSummary {
   expected_valid: boolean;
   description: string;
   payload: string;
+}
+
+export interface UsdcTransferRecord {
+  tx_hash: string;
+  block_number: number;
+  from: string;
+  to: string;
+  amount_usdc: string;
+  basescan_url: string;
+  status: "FINALIZED" | "REORG_DETECTED";
+}
+
+export interface UsdcStreamResponse {
+  network: string;
+  contract: string;
+  window_blocks: {
+    from: number;
+    to: number;
+  };
+  rpc_used: string;
+  reorg_detected: boolean;
+  transfers: UsdcTransferRecord[];
+}
+
+export interface DecodedUsdcTransfer {
+  tx_hash: string;
+  block_number: number;
+  contract: string;
+  from: string;
+  to: string;
+  raw_units: string;
+  amount_usdc: string;
+  amount_cents: number;
+}
+
+export interface ThreeWayTieOutResponse {
+  matched: boolean;
+  document_valid: boolean;
+  document_profile: string;
+  document_id: string;
+  document_currency: string;
+  document_total_cents: number;
+  expected_usd_cents: number;
+  usdc_transfer?: DecodedUsdcTransfer | null;
+  ledger_balanced: boolean;
+  ledger_lines: EntryLine[];
+  tie_out_hash: string;
+  diagnostics: ValidationDiagnostic[];
 }
 
 export interface SnapshotReadyResponse {

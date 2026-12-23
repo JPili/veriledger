@@ -79,7 +79,8 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&karapace),
         Arc::clone(&publish_lock),
     )
-    .with_reconnect_rehydration(cfg.kafka_topic.clone(), Some(telemetry.clone()));
+    .with_reconnect_rehydration(cfg.kafka_topic.clone(), Some(telemetry.clone()))
+    .with_idle_polling(cfg.idle_polling);
 
     let readiness = Arc::new(RwLock::new(AppReadiness::WarmingUp {
         phase: "rehydrating".to_string(),
@@ -147,15 +148,20 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = inner.await;
     });
 
-    let heartbeat_handle = spawn_rehydrator_heartbeat(
-        Arc::clone(&publish_lock),
-        Arc::clone(&store),
-        Arc::clone(&broker),
-        Arc::clone(&karapace),
-        cfg.kafka_topic.clone(),
-        telemetry,
-        shutdown_rx.clone(),
-    );
+    let heartbeat_handle = if cfg.idle_polling {
+        Some(spawn_rehydrator_heartbeat(
+            Arc::clone(&publish_lock),
+            Arc::clone(&store),
+            Arc::clone(&broker),
+            Arc::clone(&karapace),
+            cfg.kafka_topic.clone(),
+            telemetry,
+            shutdown_rx.clone(),
+        ))
+    } else {
+        info!("VERILEDGER_IDLE_POLLING=false; skipping 60s rehydrator heartbeat ticker");
+        None
+    };
 
     let router = build_router(
         Arc::clone(&state),
@@ -203,13 +209,10 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
     info!("shutdown signal received; draining servers");
     let _ = shutdown_tx.send(true);
 
-    let _ = tokio::join!(
-        http_task,
-        grpc_task,
-        outbox_handle,
-        telemetry_handle,
-        heartbeat_handle
-    );
+    let _ = tokio::join!(http_task, grpc_task, outbox_handle, telemetry_handle,);
+    if let Some(handle) = heartbeat_handle {
+        let _ = handle.await;
+    }
     info!("VeriLedger shutdown complete");
     Ok(())
 }

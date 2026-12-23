@@ -28,7 +28,7 @@ impl PostgresStore {
         let pool = PgPoolOptions::new()
             .max_connections(4)
             .min_connections(0)
-            .idle_timeout(Duration::from_secs(60))
+            .idle_timeout(Duration::from_secs(30))
             .acquire_timeout(Duration::from_secs(10))
             .connect(database_url)
             .await

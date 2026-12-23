@@ -138,6 +138,9 @@ async fn flush_batch(
     service_name: &str,
     batch: &mut Vec<SpanRecord>,
 ) {
+    if batch.is_empty() {
+        return;
+    }
     let drained = std::mem::take(batch);
     if let Some(exp) = exporter {
         exp.export_batch(service_name, &drained).await;

@@ -23,6 +23,7 @@ pub struct OutboxRelay {
     publish_lock: Arc<Mutex<()>>,
     rehydrate_topic: Option<String>,
     telemetry: Option<TelemetryHub>,
+    idle_polling: bool,
 }
 
 impl OutboxRelay {
@@ -48,6 +49,7 @@ impl OutboxRelay {
             publish_lock,
             rehydrate_topic: None,
             telemetry: None,
+            idle_polling: false,
         }
     }
 
@@ -62,6 +64,11 @@ impl OutboxRelay {
     ) -> Self {
         self.rehydrate_topic = Some(topic);
         self.telemetry = telemetry;
+        self
+    }
+
+    pub fn with_idle_polling(mut self, idle_polling: bool) -> Self {
+        self.idle_polling = idle_polling;
         self
     }
 
@@ -162,6 +169,25 @@ impl OutboxRelay {
 
     pub fn spawn(self, mut shutdown: watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            if !self.idle_polling {
+                loop {
+                    tokio::select! {
+                        _ = self.wakeup.notified() => {
+                            if let Err(err) = self.flush_once().await {
+                                warn!(error = %err, "outbox relay flush error after wakeup");
+                            }
+                        }
+                        _ = shutdown.changed() => {
+                            if *shutdown.borrow() {
+                                let _ = self.flush_once().await;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+
             let mut ticker = tokio::time::interval(Duration::from_millis(500));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 

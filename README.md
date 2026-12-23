@@ -3,9 +3,9 @@
 [![CI](https://github.com/JPili/veriledger/actions/workflows/ci.yml/badge.svg)](https://github.com/JPili/veriledger/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, Peppol BIS 3.0 / EU ViDA / JP-PINT e-invoice validation, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
+Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integer-cent double-entry accounting, multi-standard e-invoice and ISO 20022/USDC 3-way reconciliation (`Peppol BIS 3.0`, `EU ViDA`, `JP-PINT`, `EHF 3.0`, `ISO 20022 pacs.008`, `Swiss QR-bill`), Kani CBMC formal proofs, a `< 350 KB` gzipped WebAssembly browser verifier, transactional Kafka outbox with tail re-hydration, pure-HTTP dual OpenTelemetry, and a static Next.js Explorer UI.
 
-**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + direct HTTPS Neon Postgres snapshot reads + `GlobalGateDO` quota gate -> Rust backend on Render -> Neon PostgreSQL + managed serverless Apache Kafka (`ntail.io`, with outbox-buffered graceful degradation) + Grafana Cloud OTLP; automatically handles cold-start `202 warming_up` hydration).
+**Live Sandbox (zero-login):** https://veriledger-edge.basespan.workers.dev (Cloudflare Workers static edge + L1/L2 `GlobalGateDO` cache + direct HTTPS Neon Postgres snapshot reads + `*/15` Base-Sepolia USDC Cron -> Rust backend -> Neon PostgreSQL + managed serverless Apache Kafka (`ntail.io`, with outbox-buffered graceful degradation) + OTLP; automatically handles cold-start `202 warming_up` hydration and serves `HTTP 200` Tier-2 edge fallback on billing/quota pause).
 
 ## Distributed Engineering Suite
 
@@ -13,47 +13,53 @@ VeriLedger operates as the cryptographic audit ledger and e-invoicing compliance
 
 | Repository | Role | Runtime & Key Interfaces | Live Console (Zero-Login) |
 | :--- | :--- | :--- | :--- |
-| [JPili/actguard](https://github.com/JPili/actguard) | Bounded-autonomy execution firewall, policy/idempotency gateway, and consolidated PID 1 supervisor | Go 1.27 · REST/gRPC · Sole `0 */12 * * *` Kafka heartbeat cron | https://actguard-console.basespan.workers.dev |
-| **[JPili/veriledger](https://github.com/JPili/veriledger)** | Tamper-evident SHA-256 Merkle audit ledger, checked `i64` double-entry core, and Peppol / EU ViDA / JP-PINT validator | Rust (static musl) · `axum` `:8081` + `tonic` HTTP/2 gRPC `:50051` | https://veriledger-edge.basespan.workers.dev |
-| [JPili/actguard-infra-chaos](https://github.com/JPili/actguard-infra-chaos) | Chaos & exogenous evaluation bench, Helm v3 charts, `kind` pod-kill CI, OpenTofu (GCP/AWS), and consolidated container assembly | Python FastAPI chaos engine · Kubernetes / Helm / OpenTofu | https://actguard-infra-chaos-edge.basespan.workers.dev |
+| [`JPili/actguard`](https://github.com/JPili/actguard) | Bounded-autonomy execution firewall, policy/idempotency gateway, and consolidated `suite-core` PID 1 supervisor | Go 1.27 · REST/gRPC · `wazero` WASI · Temporal Replayer · Sole `0 */12 * * *` Kafka heartbeat cron | [actguard-console.basespan.workers.dev](https://actguard-console.basespan.workers.dev) |
+| **[`JPili/veriledger`](https://github.com/JPili/veriledger)** | Tamper-evident SHA-256 Merkle audit ledger, checked `i64` double-entry core, Kani/WASM verifier, and multi-standard e-invoice / ISO 20022 + USDC reconciler | Rust Cargo workspace (static musl + `wasm-bindgen`) · `axum` `:8081` + `tonic` `:50051` · `*/15` Base-Sepolia USDC Cron | [veriledger-edge.basespan.workers.dev](https://veriledger-edge.basespan.workers.dev) |
+| [`JPili/actguard-infra-chaos`](https://github.com/JPili/actguard-infra-chaos) | Chaos & exogenous evaluation bench, embedded `chDB` `Q1..Q4`, Hypothesis RLVR grader, OpenTofu `U4`, and `kind` pod-kill CI | Python 3.12 FastAPI · `chDB` · Hypothesis RLVR · Kubernetes / Helm / OpenTofu | [actguard-infra-chaos-edge.basespan.workers.dev](https://actguard-infra-chaos-edge.basespan.workers.dev) |
 
 ## Architecture
 
-```
-Browser / Client
-   |  Static Explorer UI (web/out)
-   |  GET /api/snapshot -> CF Edge Cache (15s TTL / 60s SWR)
-   |    ├─ Primary: direct HTTPS Neon Postgres read (edge-cached, 0 Render wakes)
-   |    └─ Fallback: 2500ms-bounded origin fetch -> 202 warming_up + waitUntil wake
+```text
+Browser / Client (Static Explorer UI: web/out + veriledger_core_bg.wasm)
+   |  CSP: script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'
+   |  GET /api/snapshot & /api/v1/chain/usdc-stream -> L1 RAM (15s/60s) + L2 GlobalGateDO SQLite
+   |    |- Primary: direct HTTPS Neon Postgres read (pre-checked against FALLBACK_KV & 11.5h/d awake cap)
+   |    |- Cron (*/15): Base-Sepolia USDC Transfer ring (<=150 finalized blks, 4 keyless RPCs) -> DO SQLite
+   |    +- Fallback: 2500ms-bounded origin fetch -> 202 warming_up or Tier-2 HTTP 200 edge fallback
    v
 Cloudflare Worker Edge (veriledger-edge)
-   |-- GlobalGateDO daily UTC quota + per-IP write rate limit
+   |-- GlobalGateDO: 300/UTC-day write quota + 11.5h/d Neon awake cap + 402/403/404 fail-fast
+   |-- Rate limits: SANDBOX_WRITE_LIMITER (6/60s/IP mutations) vs RL_READ_IP (60/60s/IP reads)
    |-- Mutating guards: Sec-Fetch-Site / same-origin + 415 JSON-only + <=16 KB cap
-   |-- Optional ORIGIN_API_PREFIX (e.g. /veriledger) + X-Origin-Secret forwarding
+   +- Optional ORIGIN_API_PREFIX (/veriledger) + X-Origin-Secret forwarding
    v
-VeriLedger Static Binary (/veriledger, Rust musl, Tokio worker_threads=2, sqlx max_conns=4, <=45 MB RSS)
+VeriLedger Static Binary (/veriledger, Rust musl, Tokio worker_threads=2, sqlx idle_timeout=30s)
+   |  VERILEDGER_IDLE_POLLING=false (zero background 500ms/60s SQL polling while idle)
    |
-   +-- axum REST/JSON + optional STATIC_DIR (:8081, optional X-Origin-Secret auth)
-   |      |-- /healthz, /api/snapshot, /api/v1/entries, /api/v1/verify
-   |      |-- /api/v1/simulate-tamper, /api/v1/replay, /api/v1/validate, /api/v1/traces
+   +-- axum REST/JSON (:8081) + tonic HTTP/2 gRPC (:50051)
    |
-   +-- tonic HTTP/2 gRPC (:50051)
-   |      |-- veriledger.v1.VeriLedgerService (actguard integration contract)
-   |      |-- veriledger.v1.LedgerService (full ledger, replay, validator, snapshot RPCs)
-   |
-   +-- LedgerEngine
-   |      |-- Checked i64 double-entry accounting (Rust + Postgres DEFERRABLE triggers)
+   +-- crates/veriledger-core (pure domain, shared by server + crates/veriledger-wasm)
+   |      |-- Checked i64 double-entry accounting (4 Kani CBMC harnesses, 3 CI mutation kills)
    |      |-- Length-framed SHA-256 Merkle chain (prev_hash || seq || canonical_json || timestamp_utc)
-   |      |-- Streaming Peppol BIS 3.0 / EU ViDA / JP-PINT XML & JSON validator
+   |      |-- Peppol BIS 3.0 / EU ViDA / JP-PINT / EHF 3.0 / ISO 20022 pacs.008 / Swiss QR-bill validator
+   |      +-- USDC ERC-20 Transfer ABI decoder (alloy-sol-types) + 3-way tie-out reconciliation
    |
-   +-- OutboxRelay + Retention-Aware Tail-50 Re-Hydrator
+   +-- OutboxRelay (strictly event-driven via Notify) + Startup Tail-50 Re-Hydrator
    |      |-- PostgreSQL 16 (ledger_state, audit_entries, audit_lines, veriledger_outbox_events)
-   |      |-- ResilientKafkaBroker (rskafka + rustls, graceful degraded fallback + auto-reconnect) -> Kafka / Redpanda (5-byte Karapace framing)
+   |      +-- ResilientKafkaBroker (rskafka + rustls) -> Kafka / Redpanda (5-byte Karapace framing)
    |
-   +-- TelemetryHub (W3C traceparent, header redaction, 512-slot bounded channel)
+   +-- TelemetryHub (W3C traceparent, header redaction, 512-slot bounded channel, zero empty-batch SQL)
           |-- Pure-HTTP OTLP/JSON -> OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces
-          |-- 5,000-row otel_spans ring buffer (PostgreSQL trigger / in-memory VecDeque)
+          +-- 5,000-row otel_spans ring buffer (PostgreSQL trigger / in-memory VecDeque)
 ```
+
+## Cargo Workspace & Browser WASM
+
+The repository is structured as a three-member Cargo workspace (`Cargo.toml`):
+
+- `crates/veriledger-core`: Pure-Rust domain and validator crate with `DomainError` decoupled from `axum` and `tonic`. Houses checked `i64` accounting, canonicalization, length-framed SHA-256 Merkle verification, Kani CBMC harnesses, e-invoice/ISO 20022/Swiss QR-bill parsers, and `alloy-primitives` / `alloy-sol-types` (`default-features = false`) USDC `Transfer` reconciliation.
+- `crates/veriledger-wasm`: `wasm-bindgen` bindings exporting `verify_merkle_chain_json`, `validate_invoice_json`, `reconcile_iso20022_usdc_json`, and `compute_entry_hash_wasm` (`opt-level = "z"`, thin LTO). CI builds and optimizes `veriledger_core_bg.wasm` with `wasm-pack` + `wasm-opt -Oz`, asserting `< 358,400` bytes (`< 350 KB`) gzipped, and copies it into `web/public/wasm/` with `'wasm-unsafe-eval'` enabled in `_headers` and `edge/src/index.ts`.
+- `.` (root `veriledger` crate): Maps `DomainError` to `LedgerError` (`axum`/`tonic`), implements PostgreSQL 16 storage, `ResilientKafkaBroker`, event-driven `OutboxRelay`, and `TelemetryHub`.
 
 ## Quickstart
 
@@ -66,7 +72,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The standalone `Dockerfile` compiles a static `x86_64-unknown-linux-musl` binary onto `gcr.io/distroless/static:nonroot` at `/veriledger` (`0` libc6 CVEs, `<25 MB` runtime image), allowing both standalone Kubernetes deployments and downstream consolidated images (`COPY --from=ghcr.io/jpili/veriledger:latest /veriledger /veriledger`).
+The `Dockerfile` builds a static `x86_64-unknown-linux-musl` binary onto `gcr.io/distroless/static:nonroot` at `/veriledger` (`< 25 MB` runtime image), copying `crates/` alongside root sources so workspace crates resolve cleanly for both standalone deployments and downstream consolidated `suite-core` builds.
 
 Open `http://127.0.0.1:8081` in a browser for the zero-login Explorer UI, or query the REST API directly:
 
@@ -77,7 +83,7 @@ curl -s http://127.0.0.1:8081/api/v1/verify
 
 ### 2. Zero-Dependency Local Sandbox
 
-When `DATABASE_URL` and `KAFKA_BROKERS` are unset, VeriLedger starts in deterministic in-memory mode (`InMemoryStore` capped at `10,000` entries and `MockKafkaBroker` capped at `10,000` records):
+When `DATABASE_URL` (`VERILEDGER_DATABASE_URL`) and `KAFKA_BROKERS` are unset, VeriLedger starts in deterministic in-memory mode (`InMemoryStore` capped at `10,000` entries and `MockKafkaBroker` capped at `10,000` records, with `VERILEDGER_IDLE_POLLING=false` by default):
 
 ```bash
 cargo run
@@ -90,43 +96,39 @@ cd web && npm run typecheck && npm test && npm run build
 cd ../edge && npm run typecheck && npm test
 ```
 
-## Verification and Reproducible Benchmarks
+## Verification and Formal Proofs
 
-Run formatting, strict lints, unit tests, `proptest` (`10,000` randomized cases per invariant), API/gRPC tests, and RSS ceiling checks:
+Run formatting, strict lints, workspace unit tests, `proptest` (`10,000` randomized cases per invariant), and API/gRPC tests:
 
 ```bash
 cargo fmt --check
-CARGO_BUILD_JOBS=2 cargo clippy --all-targets -- -D warnings
-CARGO_BUILD_JOBS=2 cargo test --all-targets
+CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D warnings
+CARGO_BUILD_JOBS=2 cargo test --workspace --all-targets
 ```
 
-Integration tests requiring live PostgreSQL and Redpanda containers (`live_postgres_triggers_and_redpanda_rehydrator`) are marked `#[ignore]` locally and run in CI with:
+Formal verification and mutation testing in CI (`.github/workflows/ci.yml`):
 
-```bash
-CARGO_BUILD_JOBS=2 cargo test --all-targets -- --ignored
-```
-
-Run the reproducible `criterion` microbenchmarks (`append_entry`, `verify_chain_1000`, `validate_peppol_xml`, `validate_jp_pint_xml`) and HTTP load probe, recording measured results and host RSS in `docs/benchmarks/BENCHMARK_REPORT.md`:
-
-```bash
-make bench
-```
+- **Kani CBMC Harnesses & Mutation Kills (`./scripts/verify_kani_mutations.sh`):** Verifies 4 harnesses (`proof_validate_lines_conservation_and_overflow`, `proof_fold_balances_conservation`, `proof_preimage_framing_injective`, `proof_merkle_chain_tamper_detection`) and confirms 3 injected mutations (conservation drop in `accounting.rs`, hash check skip in `merkle.rs`, length-framing drop in `merkle.rs`) fail Kani.
+- **WASM Build & Size Gate:** `wasm-pack build crates/veriledger-wasm --target web --release` + `wasm-opt -Oz`, asserting gzipped `.wasm` size `< 358,400` bytes.
+- **Live PostgreSQL & Redpanda Integration:** `cargo test --all-targets -- --ignored` runs `live_postgres_triggers_and_redpanda_rehydrator`.
+- **Criterion Microbenchmarks:** `make bench` records local `InMemoryStore` benchmark results in [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md).
 
 ## API and gRPC Summary
 
-### REST Endpoints (`:8081`)
+### REST & Edge Endpoints (`:8081` / `veriledger-edge`)
 
 | Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
 | `/healthz` | `GET` | Readiness probe (`200 ok` with `kafka_mode` + `kafka_degraded` or `202 warming_up` with `Cache-Control: no-store`; exempt from `X-Origin-Secret`) |
-| `/api/snapshot`, `/api/v1/snapshot` | `GET` | Edge-cacheable state snapshot (entries, balances, traces, fixtures) |
+| `/api/snapshot`, `/api/v1/snapshot` | `GET` | L1/L2 edge-cacheable state snapshot (entries, balances, traces, fixtures) |
+| `/api/v1/chain/usdc-stream` | `GET` | Finalized Base-Sepolia USDC `Transfer` stream from `GlobalGateDO` (`<= 50` rows, `<= 150`-block window, `FINALIZED` / `REORG_DETECTED`) |
 | `/api/v1/entries` | `GET`, `POST` | Descending entry pagination (`limit`, `before_seq`) and idempotent append |
 | `/api/v1/verify` | `GET` | Genesis-to-head Merkle verification returning exact `corrupted_seq` on mismatch |
 | `/api/v1/simulate-tamper` | `POST` | Flips one safe ASCII bit in stored `canonical_json` without emitting outbox events |
 | `/api/v1/simulate-tamper/reset` | `POST` | Restores exact pre-tamper bytes from `tamper_backups` and re-verifies |
 | `/api/v1/replay` | `GET` | Point-in-time balance fold by `?from_seq=&to_seq=` or `?from_offset=&to_offset=` |
-| `/api/v1/validate/fixtures` | `GET` | Lists built-in zero-PII synthetic e-invoice fixtures |
-| `/api/v1/validate` | `POST` | Validates UBL 2.1 XML/JSON invoices with optional `commit_to_ledger` |
+| `/api/v1/validate/fixtures` | `GET` | Lists built-in zero-PII synthetic e-invoice and ISO 20022/Swiss QR-bill fixtures |
+| `/api/v1/validate` | `POST` | Validates UBL 2.1 XML/JSON, EHF 3.0, ISO 20022 `pacs.008`, or Swiss QR-bill payloads with optional `commit_to_ledger` |
 | `/api/v1/traces` | `GET` | Reads recent W3C spans from the `5,000`-row `otel_spans` ring buffer |
 
 ### gRPC Services (`:50051`)
@@ -136,33 +138,23 @@ Both services share a single `tonic` HTTP/2 server on `GRPC_ADDR`:
 - **`veriledger.v1.VeriLedgerService`** (`proto/veriledger/v1/veriledger.proto`): `RecordJournalEntry`, `VerifyIntegrity` (contract for sibling `actguard`).
 - **`veriledger.v1.LedgerService`** (`proto/veriledger/v1/ledger.proto`): `AppendEntry`, `GetEntry`, `ListEntries`, `VerifyChain`, `Replay`, `ValidateInvoice`, `GetSnapshot`, `Health`.
 
-## E-Invoice Compliance Validator
+## E-Invoice Compliance, ISO 20022 & USDC 3-Way Tie-Out
 
-Built-in pure-Rust parsers (`quick-xml`, `serde_json`, and fixed-point decimal math with zero `f64` usage) validate synthetic invoices across three profiles and emit balanced double-entry lines (`AccountsReceivable`, `Revenue`, and `TaxPayable` when `tax_total_cents > 0`):
+Built-in pure-Rust parsers (`quick-xml`, `serde_json`, `alloy-primitives`, `alloy-sol-types`, and fixed-point decimal math with zero `f64` usage) validate synthetic documents and perform deterministic 3-way tie-out (`Document <-> USDC ERC-20 Transfer <-> VeriLedger double-entry`):
 
-- **Peppol BIS 3.0:** Supplier/customer `EndpointID` and EAS `schemeID`, ISO 4217 currency precision, line `quantity * price == LineExtensionAmount`, and `TaxExclusiveAmount + TaxAmount == TaxInclusiveAmount == PayableAmount`.
+- **Peppol BIS 3.0 & EHF 3.0 (`ehf_3_0`):** Supplier/customer `EndpointID` and EAS `schemeID`, Norwegian/Nordic `ehf_3_0` organization identifier validation (`fixtures/invoices/ehf_3_0_valid.xml`, `ehf_3_0_invalid_org.xml`), ISO 4217 precision, line math, and payable totals.
 - **EU ViDA:** Peppol base rules plus seller/buyer EU VAT ID format (`^[A-Z]{2}[A-Za-z0-9]{2,12}$`), `PaymentMeansCode`, VAT category (`S`, `AE`, `K`, `E`, `Z`), and mandatory `TaxExemptionReasonCode` on non-standard categories.
-- **JP-PINT:** `JPY` zero-decimal currency enforcement (rejecting fractional amounts such as `.50`), Qualified Invoice Issuer registration ID (`^T[0-9]{13}$`), and `10%` / `8%` consumption tax rate checks.
+- **JP-PINT:** `JPY` zero-decimal currency enforcement, Qualified Invoice Issuer registration ID (`^T[0-9]{13}$`), and `10%` / `8%` consumption tax rate checks.
+- **ISO 20022 `pacs.008` & Swiss QR-bill (`SPC\n0200`):** Validates `pacs.008.001.*` credit-transfer XML payloads and Swiss QR-bill structured payloads (QR-IBAN / IBAN, QRR/SCOR references, `CHF`/`EUR` amounts) and reconciles against decoded Base-Sepolia USDC `Transfer(address,address,uint256)` logs.
 
-Six representative zero-PII synthetic fixtures live in `fixtures/invoices/`.
-
-## Configuration and Architecture Decisions
-
-All runtime configuration variables (`HTTP_ADDR`, `GRPC_ADDR`, `ORIGIN_SHARED_SECRET`, `VERILEDGER_DATABASE_URL`, `DATABASE_URL`, `KAFKA_BROKERS`, `KAFKA_TLS`, `KAFKA_SASL_*`, `KAFKA_CONNECT_TIMEOUT_MS`, `KAFKA_RECONNECT_INTERVAL_SECS`, `SCHEMA_REGISTRY_URL`, `OTEL_EXPORTER_OTLP_*`, `STATIC_DIR`, `ALLOWED_ORIGINS`, `RUST_LOG`) are documented in `.env.example`, and edge routing/secret bindings (`ORIGIN_API_URL`, `ORIGIN_API_PREFIX`, `NEON_HTTP_URL`, `ORIGIN_SHARED_SECRET`) are documented in `edge/wrangler.toml`.
-
-Design tradeoffs and invariants are recorded in `docs/adr/`:
+## Architecture Decisions & Known Limitations
 
 - [ADR 0001: Checked `i64` Double-Entry Accounting and Length-Framed SHA-256 Merkle Chain](docs/adr/0001-checked-i64-and-sha256-merkle-chain.md)
 - [ADR 0002: Transactional Outbox Relay and Neon-to-Kafka Tail Re-Hydrator](docs/adr/0002-transactional-outbox-and-tail-rehydrator.md)
 - [ADR 0003: Pure-Rust `rskafka` + `rustls`, Bounded Buffers, and Karapace Schema Registry](docs/adr/0003-rskafka-bounded-buffers-and-karapace.md)
 - [ADR 0004: Property-Based Invariant Testing (`proptest`) and Pure-HTTP Dual OpenTelemetry](docs/adr/0004-proptest-invariants-and-pure-http-otel.md)
-
-## Known Limitations and Non-Goals
-
-- **Not a bank core or general-ledger ERP:** VeriLedger demonstrates verifiable double-entry auditability and e-invoice validation; it does not manage customer accounts, interest accrual, FX settlement, or statutory financial reporting.
-- **No live payment processing or custody:** No external payment rails, card networks, bank transfers, or custodial key management are integrated.
-- **Single-region sandbox architecture:** Sequence allocation serializes on a single-row `ledger_state` lock in PostgreSQL and publishes to Kafka partition `0`. Multi-region active-active replication, Byzantine fault tolerance, and multi-party cryptographic signing are out of scope.
-- **Synthetic zero-PII fixtures only:** All built-in invoice and journal payloads are synthetic test data; do not submit real taxpayer, invoice, or personal records to public sandbox deployments.
+- [ADR 0005: Cargo Workspace, Browser WASM, ISO 20022/USDC 3-Way Tie-Out, Kani Proofs, Idle-Poll Kill, and `U5` Cron](docs/adr/0005-cargo-workspace-wasm-iso20022-kani-and-u5-cron.md)
+- [Known Limitations and Non-Goals](docs/KNOWN_LIMITATIONS.md)
 
 ## License
 

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::error::LedgerError;
+use crate::error::DomainError;
 use crate::validator::{ParsedInvoice, ParsedInvoiceLine, ParsedTaxSubtotal};
 
 #[derive(Debug, Deserialize)]
@@ -65,9 +65,9 @@ struct JsonLine {
     tax_percent: Option<String>,
 }
 
-pub fn parse_ubl_json(payload: &str) -> Result<ParsedInvoice, LedgerError> {
+pub fn parse_ubl_json(payload: &str) -> Result<ParsedInvoice, DomainError> {
     let doc: JsonInvoiceDoc = serde_json::from_str(payload)
-        .map_err(|e| LedgerError::InvalidInput(format!("malformed invoice JSON: {e}")))?;
+        .map_err(|e| DomainError::InvalidInput(format!("malformed invoice JSON: {e}")))?;
 
     let mut invoice = ParsedInvoice {
         customization_id: non_empty(doc.customization_id),

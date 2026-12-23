@@ -22,6 +22,7 @@ ENV CARGO_BUILD_JOBS=2
 ENV CARGO_INCREMENTAL=0
 
 COPY Cargo.toml Cargo.lock build.rs ./
+COPY crates ./crates
 COPY proto ./proto
 COPY migrations ./migrations
 COPY fixtures ./fixtures

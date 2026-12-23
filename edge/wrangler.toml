@@ -13,7 +13,16 @@ run_worker_first = ["/api/*", "/healthz"]
 [[ratelimits]]
 name = "SANDBOX_WRITE_LIMITER"
 namespace_id = "1001"
-simple = { limit = 30, period = 60 }
+simple = { limit = 6, period = 60 }
+
+[[ratelimits]]
+name = "RL_READ_IP"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }
+
+[[kv_namespaces]]
+binding = "FALLBACK_KV"
+id = "34b79c25b7f74b3a89c841ebf3e5ef6f"
 
 [[durable_objects.bindings]]
 name = "GLOBAL_GATE"
@@ -23,8 +32,11 @@ class_name = "GlobalGateDO"
 tag = "v1"
 new_sqlite_classes = ["GlobalGateDO"]
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 [vars]
-DAILY_WRITE_QUOTA = "500"
+DAILY_WRITE_QUOTA = "300"
 ORIGIN_API_URL = "https://actguard-api.onrender.com"
 # Set to "/veriledger" when routing through the consolidated ActGuard Render gateway;
 # leave empty ("") when targeting a standalone VeriLedger Render service.
