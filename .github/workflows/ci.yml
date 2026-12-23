@@ -378,7 +378,7 @@ jobs:
 
           q2 = json.loads(ch_exec(f"{queries[1]} FORMAT JSON"))["data"]
           assert sum(int(r["distinct_entries"]) for r in q2) == 2, q2
-          assert sum(int(r["posting_count"]) for r in q2) == 3, q2
+          assert sum(int(r["total_postings"]) for r in q2) == 3, q2
           assert all(int(r["imbalance_cents"]) == 0 for r in q2), q2
 
           q3 = json.loads(ch_exec(f"{queries[2]} FORMAT JSON"))["data"]

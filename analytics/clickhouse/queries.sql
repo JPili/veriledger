@@ -18,9 +18,9 @@ SELECT
     source_service,
     currency,
     sum(distinct_entry_count) AS distinct_entries,
-    sum(posting_count) AS posting_count,
-    sum(sum_debit_cents) AS sum_debit_cents,
-    sum(sum_credit_cents) AS sum_credit_cents,
+    sum(posting_count) AS total_postings,
+    sum(sum_debit_cents) AS total_debit_cents,
+    sum(sum_credit_cents) AS total_credit_cents,
     sum(sum_debit_cents) - sum(sum_credit_cents) AS imbalance_cents
 FROM veriledger_currency_hourly
 GROUP BY hour, source_service, currency
