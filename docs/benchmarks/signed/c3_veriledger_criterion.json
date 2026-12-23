@@ -1,0 +1,8 @@
+{
+  "criterion": {
+    "append_entry": "5.1941 \u00b5s 5.2195 \u00b5s 5.2440 \u00b5s",
+    "verify_chain_1000": "526.12 \u00b5s 526.28 \u00b5s 526.47 \u00b5s",
+    "validate_peppol_xml": "19.239 \u00b5s 19.250 \u00b5s 19.261 \u00b5s",
+    "validate_jp_pint_xml": "21.300 \u00b5s 21.316 \u00b5s 21.334 \u00b5s"
+  }
+}

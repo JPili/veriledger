@@ -31,4 +31,5 @@ This document records explicit operational bounds, intentional non-goals, and ve
 
 ## 6. Benchmark Provenance
 
-- `docs/benchmarks/BENCHMARK_REPORT.md` reports local `criterion` microbenchmarks and local 8-worker HTTP keep-alive load tests against `InMemoryStore` + `MockKafkaBroker`. Distributed multi-node cloud silicon (`U4`) and GPU (`U2a-CRJ`) benchmarks are out of scope for this binary and are not claimed here.
+- `docs/benchmarks/BENCHMARK_REPORT.md` reports local `criterion` microbenchmarks and local 8-worker HTTP keep-alive load tests against `InMemoryStore` + `MockKafkaBroker`.
+- `docs/benchmarks/signed/` stores SHA-256-verified (`sha256sums.txt`) artifacts from an ephemeral 3-node GCP `U4` run (`c3-standard-4` Sapphire Rapids with `gve` GVNIC + `e2-standard-4` `k6` load generator; `0` lingering VMs/disks after teardown). Both Criterion/musl throughput (`797,873 ops/s` Merkle append, `85,735 ops/s` ISO 20022 `pacs.008`, `479,818 ops/s` Swiss QR-bill, `48,397 ops/s` USDC 3-way tie-out) and VPC `k6` HTTP load (`637.10 RPS`, `0%` errors across `12,816` requests) measure the static musl binary with `InMemoryStore` + `MockKafkaBroker`, not remote Neon PostgreSQL network round-trips or GPU workloads (out of scope for this service).

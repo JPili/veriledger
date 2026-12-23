@@ -1,0 +1,178 @@
+{
+  "benchmark_id": "U4",
+  "project": "basespan-demos-prod",
+  "zone": "us-central1-a",
+  "start_utc": "2026-12-23T22:11:56Z",
+  "end_utc": "2026-12-23T22:25:25Z",
+  "duration_seconds": 808.29,
+  "duration_minutes": 13.47,
+  "estimated_usd": 0.1252,
+  "hard_ceiling_usd": 1.77,
+  "within_ceiling": true,
+  "teardown_proof": {
+    "basespan_instances_list": "Listed 0 items.",
+    "basespan_disks_list": "Listed 0 items."
+  },
+  "artifacts": {
+    "c3_actguard_binary_info.txt": {
+      "sha256": "9fc07a1b2ef8a7013772e583601cbf43b2da39a0b48ffdc3d0d74c7a589ec915",
+      "bytes": 258
+    },
+    "c3_actguard_go_bench.json": {
+      "sha256": "977ca34fc8ec5768504af665558a1cec0f62527f2c4c1031dd74493513b91320",
+      "bytes": 5408
+    },
+    "c3_actguard_go_bench.txt": {
+      "sha256": "d816d2300cf6af4f31331d3d8915c45e51b05e1255029122a6f1ffe1ae5b5555",
+      "bytes": 2952
+    },
+    "c3_actguard_go_test.log": {
+      "sha256": "2e498acf5976496f5e0449918670c5bad65821c99d56f47de0bdee676c6f9fe6",
+      "bytes": 1081
+    },
+    "c3_ethtool_driver.txt": {
+      "sha256": "f50e028a2ebf8dc320bc09b5a63ed84972a297dd872d3dc46ef9444381dd0ddf",
+      "bytes": 215
+    },
+    "c3_hardware.json": {
+      "sha256": "ba8676e3dd85fc809c923d1259c8bf868ca1323fc49c24c7d19aa4ab6184df6c",
+      "bytes": 5404
+    },
+    "c3_ip_addr.json": {
+      "sha256": "02af760a34b2e7c788bc32213c509a675c05645a2c9899e1e09afed455dd3859",
+      "bytes": 583
+    },
+    "c3_lscpu.json": {
+      "sha256": "896b54d557a0eb1b9716dd1fae98ee494246be6cd67898b13e4a9b0e63b10269",
+      "bytes": 4514
+    },
+    "c3_lscpu.txt": {
+      "sha256": "8c63230d1761ce045d6a3426fbd028fa827bf702025e5231f645fbf727a3d1e2",
+      "bytes": 3245
+    },
+    "c3_uname.txt": {
+      "sha256": "2b2da10d5795d583b630ee3da653579f2e02dc8c0d4e7bfb570e96909dbe3766",
+      "bytes": 166
+    },
+    "c3_veriledger_binary_info.txt": {
+      "sha256": "b1fd8ea03273cbe2e14ceb8c3d29c9493122cace9c85996625e63ade091e11e5",
+      "bytes": 187
+    },
+    "c3_veriledger_criterion.json": {
+      "sha256": "274ea28d09f53f50318c751c340838fd3caad61d2840ccfe06d64c24f5b6ab69",
+      "bytes": 315
+    },
+    "c3_veriledger_criterion.txt": {
+      "sha256": "0ba6719148e4cd3f1cf6a952843928156019f4e56edc0c39e4ca0b9ad26cc750",
+      "bytes": 10002
+    },
+    "c3_veriledger_musl_throughput.json": {
+      "sha256": "eb9104567f184867d693033c24541d052a9f0f2e867a77688a7edabd02a33408",
+      "bytes": 893
+    },
+    "e2_c3_actguard_healthz.json": {
+      "sha256": "1d8e610c627c5bf757d93600c8807ddd7a7d0087e0683a66e71cf0c5ccb25afe",
+      "bytes": 101
+    },
+    "e2_c3_veriledger_healthz.json": {
+      "sha256": "9a5ade5cc71177e66f424a2a4bc3edc117e62be21878571dabdd8ba706842947",
+      "bytes": 84
+    },
+    "e2_clickhouse_otel_summary.json": {
+      "sha256": "9a04514c494cd1c5d8caee2566c94bdfb706b2f21b5331b30796e1ad69f61dba",
+      "bytes": 6913
+    },
+    "e2_hardware.json": {
+      "sha256": "b35f774628369647fab505ec68999bf1a7f9b9fd372c8b65004eb40e32eff320",
+      "bytes": 4942
+    },
+    "e2_k6_actguard.log": {
+      "sha256": "c615f373b0ed81a83552147fc76c26a42fff07c35a1bc173f6a09ca90b11f6f3",
+      "bytes": 6348
+    },
+    "e2_k6_actguard_summary.json": {
+      "sha256": "8a9ff44c93f9b5240a24b5c925a1fea8e58c2def801b2e3a9ca709bbf9fdf8ec",
+      "bytes": 4603
+    },
+    "e2_k6_veriledger.log": {
+      "sha256": "093cb3b499a993775e33cfbc4b4daeb28f2e8a94292486c830fb03aafafa76d3",
+      "bytes": 4432
+    },
+    "e2_k6_veriledger_summary.json": {
+      "sha256": "e98c79c4f36e388ea9df0d64094b72ae9370f2ad44af78347ce4fa5307943f72",
+      "bytes": 4348
+    },
+    "e2_lscpu.json": {
+      "sha256": "508aef0eb2707262db99cb31f7955233bd0bf2bc3fbfed6723e17171f5345c0b",
+      "bytes": 4396
+    },
+    "e2_lscpu.txt": {
+      "sha256": "e68a238f7eb1b51e17602a78cf401768f91461e9b818feb2d5c1c51571c5d5d8",
+      "bytes": 3127
+    },
+    "e2_otel_telemetry.parquet": {
+      "sha256": "7f194249437f1b994582838353f2c1fa6d27493855458d9e1388c34d6ab49e5a",
+      "bytes": 2058160
+    },
+    "e2_uname.txt": {
+      "sha256": "dec4a0080f6bb7bd87bc3414211c5e4dd0f6cf8d13ddecbf242db248555df6ef",
+      "bytes": 171
+    },
+    "e2_veriledger_traces_sample.json": {
+      "sha256": "de62dd78a446b0da6f16a915fe4d205e275bf92c5ae67ad8a1aabe551a19961a",
+      "bytes": 96467
+    },
+    "gcp_describe_bench-c3.json": {
+      "sha256": "54440b787979aa11535a1e3818f8b231a30f3648e8dd27e58112bf10ce0591ab",
+      "bytes": 32758
+    },
+    "gcp_describe_bench-e2-load.json": {
+      "sha256": "2718f375b0d54b949fb2d204f6296002c567bdc363bec086e9c52120b9ed6248",
+      "bytes": 32744
+    },
+    "gcp_describe_bench-n2-kvm.json": {
+      "sha256": "790c2f574d0862b37045ff16b5d8522ac6ca99eac21bc42b9ae87576bbe8df77",
+      "bytes": 32835
+    },
+    "n2_dev_kvm.txt": {
+      "sha256": "ddd4c1d0c90d74d6a81c590938be2f59303fa0a57ef3ab361ce3948869b75c09",
+      "bytes": 52
+    },
+    "n2_firecracker_bench.json": {
+      "sha256": "6220b1c4009084a5ef615f4bb907aaa6671a6f13ef78e82aa9ab2ee156a36d95",
+      "bytes": 3045
+    },
+    "n2_hardware.json": {
+      "sha256": "9d2b89280f993f06340288834de5876f959263e44489c6d83072c065fcd270e4",
+      "bytes": 5294
+    },
+    "n2_kvm_ok.txt": {
+      "sha256": "8612076ebede8163155e0af28be3bb521c71b08e97477a348af7cf0340905bb1",
+      "bytes": 51
+    },
+    "n2_kvm_vs_wazero_temporal.json": {
+      "sha256": "00643e01d655420f0849dcd42903ff4d86cc8168094dae46470b23ff4ae4d5e0",
+      "bytes": 5066
+    },
+    "n2_lscpu.json": {
+      "sha256": "68bf7199eaa3f6edd3e59ba42f9ff703a3c6ca4583b59d41c8c1b733906595be",
+      "bytes": 4582
+    },
+    "n2_lscpu.txt": {
+      "sha256": "3063c1e77e4001ccaff693eb5af12d99e19cc3bff99b9c9fa27bf4e7e4541aaa",
+      "bytes": 3288
+    },
+    "n2_uname.txt": {
+      "sha256": "467e8bb9f7f6c3e8cbc0aa34dbe21a966e13e1a3a6c25ee2ccbd3bceb5f039d8",
+      "bytes": 170
+    },
+    "n2_vmx.txt": {
+      "sha256": "b8bc8387c065aaf4a2b751e52ad96fb6996e36f6ac7f0ae1e28543ce7a100594",
+      "bytes": 1584
+    },
+    "n2_wazero_temporal_bench.json": {
+      "sha256": "da1593f5818f912a64773490a760ee2cf824b180e9e329a2354e7872dd3a3ce5",
+      "bytes": 1018
+    }
+  }
+}

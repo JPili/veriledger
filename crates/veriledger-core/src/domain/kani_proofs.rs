@@ -1,11 +1,11 @@
 use crate::domain::LedgerEntry;
-use crate::domain::accounting::{Direction, EntryLine, fold_balances, validate_lines};
+use crate::domain::accounting::{Direction, EntryLine, fold_balances_vec, validate_lines_vec};
 use crate::domain::merkle::{
     ChainVerifier, GENESIS_PREV_HASH, compute_entry_hash, encode_entry_preimage_buf,
 };
 
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(16)]
 fn proof_validate_lines_conservation_and_overflow() {
     let n: usize = kani::any();
     kani::assume((2..=4).contains(&n));
@@ -35,7 +35,7 @@ fn proof_validate_lines_conservation_and_overflow() {
         });
     }
 
-    if let Ok(totals) = validate_lines(&lines) {
+    if let Ok(totals) = validate_lines_vec(&lines) {
         let mut usd_d: i128 = 0;
         let mut usd_c: i128 = 0;
         let mut eur_d: i128 = 0;
@@ -52,7 +52,7 @@ fn proof_validate_lines_conservation_and_overflow() {
             }
         }
 
-        if let Some(usd) = totals.get("USD") {
+        if let Some((_, usd)) = totals.iter().find(|(c, _)| c == "USD") {
             assert!(usd.debit_cents > 0);
             assert_eq!(usd.debit_cents, usd.credit_cents);
             assert_eq!(usd.debit_cents as i128, usd_d);
@@ -62,7 +62,7 @@ fn proof_validate_lines_conservation_and_overflow() {
             assert_eq!(usd_c, 0);
         }
 
-        if let Some(eur) = totals.get("EUR") {
+        if let Some((_, eur)) = totals.iter().find(|(c, _)| c == "EUR") {
             assert!(eur.debit_cents > 0);
             assert_eq!(eur.debit_cents, eur.credit_cents);
             assert_eq!(eur.debit_cents as i128, eur_d);
@@ -75,7 +75,7 @@ fn proof_validate_lines_conservation_and_overflow() {
 }
 
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(16)]
 fn proof_fold_balances_conservation() {
     let entry_count: usize = kani::any();
     kani::assume((1..=2).contains(&entry_count));
@@ -118,12 +118,20 @@ fn proof_fold_balances_conservation() {
 
     let entries: [&[EntryLine]; 2] = [&e1, &e2];
     let (balances, total_debits, total_credits) =
-        fold_balances(entries[..entry_count].iter().copied())
+        fold_balances_vec(entries[..entry_count].iter().copied())
             .expect("bounded balanced entries must not overflow");
 
     for cur in ["USD", "EUR"] {
-        let deb = total_debits.get(cur).copied().unwrap_or(0);
-        let cred = total_credits.get(cur).copied().unwrap_or(0);
+        let deb = total_debits
+            .iter()
+            .find(|(c, _)| c == cur)
+            .map(|(_, v)| *v)
+            .unwrap_or(0);
+        let cred = total_credits
+            .iter()
+            .find(|(c, _)| c == cur)
+            .map(|(_, v)| *v)
+            .unwrap_or(0);
         assert_eq!(deb, cred);
 
         let mut net_sum: i128 = 0;

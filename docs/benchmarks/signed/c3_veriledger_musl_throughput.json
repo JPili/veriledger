@@ -1,0 +1,35 @@
+{
+  "iso20022_pacs008_validate": {
+    "elapsed_s": 0.233276471,
+    "ops": 20000,
+    "ops_per_sec": 85735.17900997396,
+    "us_per_op": 11.663823550000002
+  },
+  "merkle_sha256_append": {
+    "elapsed_s": 0.062666646,
+    "ns_per_op": 1253.33292,
+    "ops": 50000,
+    "ops_per_sec": 797872.6035537309
+  },
+  "merkle_verify_chain_1000": {
+    "chains_per_sec": 1494.4582365172228,
+    "elapsed_s": 0.334569403,
+    "entries_per_round": 1000,
+    "entries_per_sec": 1494458.2365172228,
+    "rounds": 500,
+    "us_per_1000_chain": 669.1388059999999
+  },
+  "swiss_qr_bill_validate": {
+    "elapsed_s": 0.104206105,
+    "ops": 50000,
+    "ops_per_sec": 479818.3369390882,
+    "us_per_op": 2.0841221
+  },
+  "target": "x86_64-unknown-linux-musl",
+  "usdc_three_way_tie_out": {
+    "elapsed_s": 0.413248654,
+    "ops": 20000,
+    "ops_per_sec": 48397.01183878508,
+    "us_per_op": 20.6624327
+  }
+}

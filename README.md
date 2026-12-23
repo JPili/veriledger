@@ -111,7 +111,10 @@ Formal verification and mutation testing in CI (`.github/workflows/ci.yml`):
 - **Kani CBMC Harnesses & Mutation Kills (`./scripts/verify_kani_mutations.sh`):** Verifies 4 harnesses (`proof_validate_lines_conservation_and_overflow`, `proof_fold_balances_conservation`, `proof_preimage_framing_injective`, `proof_merkle_chain_tamper_detection`) and confirms 3 injected mutations (conservation drop in `accounting.rs`, hash check skip in `merkle.rs`, length-framing drop in `merkle.rs`) fail Kani.
 - **WASM Build & Size Gate:** `wasm-pack build crates/veriledger-wasm --target web --release` + `wasm-opt -Oz`, asserting gzipped `.wasm` size `< 358,400` bytes.
 - **Live PostgreSQL & Redpanda Integration:** `cargo test --all-targets -- --ignored` runs `live_postgres_triggers_and_redpanda_rehydrator`.
-- **Criterion Microbenchmarks:** `make bench` records local `InMemoryStore` benchmark results in [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md).
+- **Criterion & Ephemeral Silicon Benchmarks (`U4`):** `make bench` records local `InMemoryStore` benchmark results in [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md). Signed ephemeral 3-node GCP On-Demand benchmark artifacts (`c3-standard-4` Sapphire Rapids with `gve` GVNIC + `e2-standard-4` `k6` load generator, `sha256sum -c sha256sums.txt`) live in [`docs/benchmarks/signed/`](docs/benchmarks/signed/sha256sums.txt):
+  - **Static musl throughput (`c3-standard-4`, `x86_64-unknown-linux-musl`):** `797,873 ops/s` Merkle SHA-256 append (`1.25 us/op`), `1,494,458 entries/s` (`669.14 us` / 1,000-entry chain) Merkle verification, `85,735 ops/s` ISO 20022 `pacs.008` validation, `479,818 ops/s` Swiss QR-bill (`SPC 0200`) validation, and `48,397 ops/s` USDC 3-way tie-out.
+  - **Criterion (`c3-standard-4`):** `append_entry` `5.22 us`, `verify_chain_1000` `526.28 us`, `validate_peppol_xml` `19.25 us`, `validate_jp_pint_xml` `21.32 us`.
+  - **VPC `k6` HTTP load (`e2-standard-4` -> `c3-standard-4`, 12 VUs, 12,816 requests):** `637.10 RPS`, `0%` errors, `p50 = 9.55 ms`, `p95 = 73.76 ms` (`285 us` / `18.4 ms` / `26.0 ms` server-side OTel spans in ClickHouse).
 
 ## API and gRPC Summary
 

@@ -1,0 +1,307 @@
+{
+  "meta": [
+    {
+      "name": "record_type",
+      "type": "Nullable(String)"
+    },
+    {
+      "name": "service",
+      "type": "Nullable(String)"
+    },
+    {
+      "name": "name",
+      "type": "Nullable(String)"
+    },
+    {
+      "name": "total_events",
+      "type": "UInt64"
+    },
+    {
+      "name": "errors",
+      "type": "UInt64"
+    },
+    {
+      "name": "avg_ms",
+      "type": "Nullable(Float64)"
+    },
+    {
+      "name": "p50_ms",
+      "type": "Nullable(Float64)"
+    },
+    {
+      "name": "p95_ms",
+      "type": "Nullable(Float64)"
+    },
+    {
+      "name": "p99_ms",
+      "type": "Nullable(Float64)"
+    },
+    {
+      "name": "max_ms",
+      "type": "Nullable(Float64)"
+    }
+  ],
+  "data": [
+    {
+      "record_type": "otel_span",
+      "service": "actguard",
+      "name": "api.submit_action",
+      "total_events": 15232,
+      "errors": 0,
+      "avg_ms": 6.254,
+      "p50_ms": 3.654,
+      "p95_ms": 20.221,
+      "p99_ms": 29.631,
+      "max_ms": 67.194
+    },
+    {
+      "record_type": "otel_span",
+      "service": "actguard",
+      "name": "api.replay.temporal",
+      "total_events": 3812,
+      "errors": 0,
+      "avg_ms": 0.987,
+      "p50_ms": 0.621,
+      "p95_ms": 1.599,
+      "p99_ms": 6.434,
+      "max_ms": 57.713
+    },
+    {
+      "record_type": "otel_span",
+      "service": "actguard",
+      "name": "api.sandbox.wasi_probe",
+      "total_events": 3812,
+      "errors": 0,
+      "avg_ms": 0.53,
+      "p50_ms": 0.224,
+      "p95_ms": 0.981,
+      "p99_ms": 9.264,
+      "max_ms": 28.403
+    },
+    {
+      "record_type": "otel_span",
+      "service": "actguard",
+      "name": "webhook.stripe",
+      "total_events": 12,
+      "errors": 12,
+      "avg_ms": 0.013,
+      "p50_ms": 0.013,
+      "p95_ms": 0.032,
+      "p99_ms": 0.032,
+      "max_ms": 0.032
+    },
+    {
+      "record_type": "otel_span",
+      "service": "actguard",
+      "name": "chaos.run.concurrent_refund_hmac_rbac",
+      "total_events": 6,
+      "errors": 0,
+      "avg_ms": 15.407,
+      "p50_ms": 16.144,
+      "p95_ms": 23.475,
+      "p99_ms": 23.475,
+      "max_ms": 23.475
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-actguard-vpc",
+      "name": "GET snapshot",
+      "total_events": 5996,
+      "errors": 0,
+      "avg_ms": 2.488,
+      "p50_ms": 2.351,
+      "p95_ms": 4.923,
+      "p99_ms": 6.659,
+      "max_ms": 12.901
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-actguard-vpc",
+      "name": "POST submit_action",
+      "total_events": 5993,
+      "errors": 0,
+      "avg_ms": 2.073,
+      "p50_ms": 1.937,
+      "p95_ms": 4.417,
+      "p99_ms": 6.083,
+      "max_ms": 12.988
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-actguard-vpc",
+      "name": "POST wasi_probe",
+      "total_events": 1503,
+      "errors": 0,
+      "avg_ms": 0.868,
+      "p50_ms": 0.625,
+      "p95_ms": 2.143,
+      "p99_ms": 3.892,
+      "max_ms": 8.373
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-actguard-vpc",
+      "name": "POST temporal_replay",
+      "total_events": 1502,
+      "errors": 0,
+      "avg_ms": 1.655,
+      "p50_ms": 0.986,
+      "p95_ms": 2.821,
+      "p99_ms": 6.303,
+      "max_ms": 59.097
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-actguard-vpc",
+      "name": "POST chaos_run",
+      "total_events": 6,
+      "errors": 0,
+      "avg_ms": 17.318,
+      "p50_ms": 19.37,
+      "p95_ms": 24.888,
+      "p99_ms": 24.888,
+      "max_ms": 24.888
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-veriledger-vpc",
+      "name": "POST append_entry",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 10.27,
+      "p50_ms": 7.977,
+      "p95_ms": 25.991,
+      "p99_ms": 36.071,
+      "max_ms": 54.839
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-veriledger-vpc",
+      "name": "GET verify_merkle",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 12.464,
+      "p50_ms": 10.289,
+      "p95_ms": 28.547,
+      "p99_ms": 40.806,
+      "max_ms": 67.51
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-veriledger-vpc",
+      "name": "GET snapshot",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 47.549,
+      "p50_ms": 43.693,
+      "p95_ms": 93.162,
+      "p99_ms": 106.193,
+      "max_ms": 138.487
+    },
+    {
+      "record_type": "k6_http_span",
+      "service": "k6-veriledger-vpc",
+      "name": "POST reconcile_usdc",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 4.016,
+      "p50_ms": 2.293,
+      "p95_ms": 13.181,
+      "p99_ms": 22.615,
+      "max_ms": 47.942
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "ledger.verify_chain",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 8.865,
+      "p50_ms": 7.145,
+      "p95_ms": 23.379,
+      "p99_ms": 29.939,
+      "max_ms": 51.936
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "HTTP GET /api/snapshot",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 44.829,
+      "p50_ms": 41.419,
+      "p95_ms": 89.603,
+      "p99_ms": 102.62,
+      "max_ms": 118.602
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "HTTP POST /api/v1/entries",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 6.336,
+      "p50_ms": 4.705,
+      "p95_ms": 18.447,
+      "p99_ms": 26.041,
+      "max_ms": 43.816
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "ledger.append_entry",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 6.291,
+      "p50_ms": 4.66,
+      "p95_ms": 18.405,
+      "p99_ms": 25.995,
+      "max_ms": 43.764
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "HTTP POST /api/v1/reconcile/usdc",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 0.116,
+      "p50_ms": 0.1,
+      "p95_ms": 0.198,
+      "p99_ms": 0.238,
+      "max_ms": 3.15
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "HTTP GET /api/v1/verify",
+      "total_events": 3204,
+      "errors": 0,
+      "avg_ms": 8.903,
+      "p50_ms": 7.187,
+      "p95_ms": 23.428,
+      "p99_ms": 29.994,
+      "max_ms": 51.974
+    },
+    {
+      "record_type": "otel_span",
+      "service": "veriledger",
+      "name": "HTTP GET /healthz",
+      "total_events": 3,
+      "errors": 0,
+      "avg_ms": 0.03,
+      "p50_ms": 0.03,
+      "p95_ms": 0.036,
+      "p99_ms": 0.036,
+      "max_ms": 0.036
+    }
+  ],
+  "rows": 21,
+  "statistics": {
+    "elapsed": 0.027938371,
+    "rows_read": 69917,
+    "bytes_read": 350885
+  },
+  "parquet_file": "e2_otel_telemetry.parquet",
+  "parquet_bytes": 2058160,
+  "clickhouse_version": "ClickHouse local version 27.1.1.1886 (official build)."
+}

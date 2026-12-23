@@ -84,7 +84,9 @@ pub fn validate_currency(currency: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
-pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTotal>, DomainError> {
+pub fn validate_lines_vec(
+    lines: &[EntryLine],
+) -> Result<Vec<(String, CurrencyTotal)>, DomainError> {
     if lines.len() < 2 {
         return Err(DomainError::Validation {
             code: "INSUFFICIENT_LINES",
@@ -92,7 +94,7 @@ pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTo
         });
     }
 
-    let mut sums: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    let mut sums: Vec<(String, i64, i64)> = Vec::new();
 
     for (idx, line) in lines.iter().enumerate() {
         validate_account_code(&line.account_code)?;
@@ -107,17 +109,25 @@ pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTo
             });
         }
 
-        let entry = sums.entry(line.currency.clone()).or_insert((0, 0));
+        let pos = sums.iter().position(|(c, _, _)| c == &line.currency);
+        let entry = match pos {
+            Some(i) => &mut sums[i],
+            None => {
+                sums.push((line.currency.clone(), 0, 0));
+                let last = sums.len() - 1;
+                &mut sums[last]
+            }
+        };
         match line.direction {
             Direction::Debit => {
-                entry.0 = entry.0.checked_add(line.amount_cents).ok_or_else(|| {
+                entry.1 = entry.1.checked_add(line.amount_cents).ok_or_else(|| {
                     DomainError::IntegerOverflow {
                         currency: line.currency.clone(),
                     }
                 })?;
             }
             Direction::Credit => {
-                entry.1 = entry.1.checked_add(line.amount_cents).ok_or_else(|| {
+                entry.2 = entry.2.checked_add(line.amount_cents).ok_or_else(|| {
                     DomainError::IntegerOverflow {
                         currency: line.currency.clone(),
                     }
@@ -126,8 +136,8 @@ pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTo
         }
     }
 
-    let mut totals = BTreeMap::new();
-    for (currency, (debit_cents, credit_cents)) in sums {
+    let mut totals = Vec::with_capacity(sums.len());
+    for (currency, debit_cents, credit_cents) in sums {
         if debit_cents <= 0 || debit_cents != credit_cents {
             return Err(DomainError::UnbalancedEntry {
                 currency,
@@ -135,16 +145,20 @@ pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTo
                 credit_cents,
             });
         }
-        totals.insert(
+        totals.push((
             currency,
             CurrencyTotal {
                 debit_cents,
                 credit_cents,
             },
-        );
+        ));
     }
 
     Ok(totals)
+}
+
+pub fn validate_lines(lines: &[EntryLine]) -> Result<BTreeMap<String, CurrencyTotal>, DomainError> {
+    Ok(validate_lines_vec(lines)?.into_iter().collect())
 }
 
 pub type FoldedBalances = (
@@ -153,25 +167,44 @@ pub type FoldedBalances = (
     BTreeMap<String, i64>,
 );
 
-pub fn fold_balances<'a>(
+pub type FoldedBalancesVec = (Vec<AccountBalance>, Vec<(String, i64)>, Vec<(String, i64)>);
+
+pub fn fold_balances_vec<'a>(
     entries: impl IntoIterator<Item = &'a [EntryLine]>,
-) -> Result<FoldedBalances, DomainError> {
-    let mut acct_map: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
-    let mut total_debits: BTreeMap<String, i64> = BTreeMap::new();
-    let mut total_credits: BTreeMap<String, i64> = BTreeMap::new();
+) -> Result<FoldedBalancesVec, DomainError> {
+    let mut acct_sums: Vec<(String, String, i64, i64)> = Vec::new();
+    let mut total_debits: Vec<(String, i64)> = Vec::new();
+    let mut total_credits: Vec<(String, i64)> = Vec::new();
 
     for lines in entries {
         for line in lines {
-            let key = (line.account_code.clone(), line.currency.clone());
-            let pair = acct_map.entry(key).or_insert((0, 0));
+            let pos = acct_sums
+                .iter()
+                .position(|(a, c, _, _)| a == &line.account_code && c == &line.currency);
+            let pair = match pos {
+                Some(i) => &mut acct_sums[i],
+                None => {
+                    acct_sums.push((line.account_code.clone(), line.currency.clone(), 0, 0));
+                    let last = acct_sums.len() - 1;
+                    &mut acct_sums[last]
+                }
+            };
             match line.direction {
                 Direction::Debit => {
-                    pair.0 = pair.0.checked_add(line.amount_cents).ok_or_else(|| {
+                    pair.2 = pair.2.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
                             currency: line.currency.clone(),
                         }
                     })?;
-                    let cur_total = total_debits.entry(line.currency.clone()).or_insert(0);
+                    let cur_pos = total_debits.iter().position(|(c, _)| c == &line.currency);
+                    let cur_total = match cur_pos {
+                        Some(i) => &mut total_debits[i].1,
+                        None => {
+                            total_debits.push((line.currency.clone(), 0));
+                            let last = total_debits.len() - 1;
+                            &mut total_debits[last].1
+                        }
+                    };
                     *cur_total = cur_total.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
                             currency: line.currency.clone(),
@@ -179,12 +212,20 @@ pub fn fold_balances<'a>(
                     })?;
                 }
                 Direction::Credit => {
-                    pair.1 = pair.1.checked_add(line.amount_cents).ok_or_else(|| {
+                    pair.3 = pair.3.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
                             currency: line.currency.clone(),
                         }
                     })?;
-                    let cur_total = total_credits.entry(line.currency.clone()).or_insert(0);
+                    let cur_pos = total_credits.iter().position(|(c, _)| c == &line.currency);
+                    let cur_total = match cur_pos {
+                        Some(i) => &mut total_credits[i].1,
+                        None => {
+                            total_credits.push((line.currency.clone(), 0));
+                            let last = total_credits.len() - 1;
+                            &mut total_credits[last].1
+                        }
+                    };
                     *cur_total = cur_total.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
                             currency: line.currency.clone(),
@@ -195,8 +236,8 @@ pub fn fold_balances<'a>(
         }
     }
 
-    let mut balances = Vec::with_capacity(acct_map.len());
-    for ((account_code, currency), (debit_cents, credit_cents)) in acct_map {
+    let mut balances = Vec::with_capacity(acct_sums.len());
+    for (account_code, currency, debit_cents, credit_cents) in acct_sums {
         let net_cents =
             debit_cents
                 .checked_sub(credit_cents)
@@ -213,4 +254,20 @@ pub fn fold_balances<'a>(
     }
 
     Ok((balances, total_debits, total_credits))
+}
+
+pub fn fold_balances<'a>(
+    entries: impl IntoIterator<Item = &'a [EntryLine]>,
+) -> Result<FoldedBalances, DomainError> {
+    let (mut balances, total_debits, total_credits) = fold_balances_vec(entries)?;
+    balances.sort_by(|a, b| {
+        a.account_code
+            .cmp(&b.account_code)
+            .then_with(|| a.currency.cmp(&b.currency))
+    });
+    Ok((
+        balances,
+        total_debits.into_iter().collect(),
+        total_credits.into_iter().collect(),
+    ))
 }
