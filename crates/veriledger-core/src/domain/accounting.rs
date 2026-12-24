@@ -90,6 +90,23 @@ pub fn validate_currency(currency: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
+#[inline]
+fn str_bytes_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < ab.len() {
+        if ab[i] != bb[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub fn validate_lines_vec(
     lines: &[EntryLine],
 ) -> Result<Vec<(String, CurrencyTotal)>, DomainError> {
@@ -103,7 +120,7 @@ pub fn validate_lines_vec(
         });
     }
 
-    let mut sums: Vec<(String, i64, i64)> = Vec::new();
+    let mut sums: Vec<(String, i64, i64)> = Vec::with_capacity(lines.len());
 
     for (_idx, line) in lines.iter().enumerate() {
         validate_account_code(&line.account_code)?;
@@ -121,7 +138,15 @@ pub fn validate_lines_vec(
             });
         }
 
-        let pos = sums.iter().position(|(c, _, _)| c == &line.currency);
+        let mut pos = None;
+        let mut i = 0;
+        while i < sums.len() {
+            if str_bytes_eq(&sums[i].0, &line.currency) {
+                pos = Some(i);
+                break;
+            }
+            i += 1;
+        }
         let entry = match pos {
             Some(i) => &mut sums[i],
             None => {
@@ -184,15 +209,23 @@ pub type FoldedBalancesVec = (Vec<AccountBalance>, Vec<(String, i64)>, Vec<(Stri
 pub fn fold_balances_vec<'a>(
     entries: impl IntoIterator<Item = &'a [EntryLine]>,
 ) -> Result<FoldedBalancesVec, DomainError> {
-    let mut acct_sums: Vec<(String, String, i64, i64)> = Vec::new();
-    let mut total_debits: Vec<(String, i64)> = Vec::new();
-    let mut total_credits: Vec<(String, i64)> = Vec::new();
+    let mut acct_sums: Vec<(String, String, i64, i64)> = Vec::with_capacity(4);
+    let mut total_debits: Vec<(String, i64)> = Vec::with_capacity(4);
+    let mut total_credits: Vec<(String, i64)> = Vec::with_capacity(4);
 
     for lines in entries {
         for line in lines {
-            let pos = acct_sums
-                .iter()
-                .position(|(a, c, _, _)| a == &line.account_code && c == &line.currency);
+            let mut pos = None;
+            let mut i = 0;
+            while i < acct_sums.len() {
+                if str_bytes_eq(&acct_sums[i].0, &line.account_code)
+                    && str_bytes_eq(&acct_sums[i].1, &line.currency)
+                {
+                    pos = Some(i);
+                    break;
+                }
+                i += 1;
+            }
             let pair = match pos {
                 Some(i) => &mut acct_sums[i],
                 None => {
@@ -208,7 +241,15 @@ pub fn fold_balances_vec<'a>(
                             currency: line.currency.clone(),
                         }
                     })?;
-                    let cur_pos = total_debits.iter().position(|(c, _)| c == &line.currency);
+                    let mut cur_pos = None;
+                    let mut i = 0;
+                    while i < total_debits.len() {
+                        if str_bytes_eq(&total_debits[i].0, &line.currency) {
+                            cur_pos = Some(i);
+                            break;
+                        }
+                        i += 1;
+                    }
                     let cur_total = match cur_pos {
                         Some(i) => &mut total_debits[i].1,
                         None => {
@@ -229,7 +270,15 @@ pub fn fold_balances_vec<'a>(
                             currency: line.currency.clone(),
                         }
                     })?;
-                    let cur_pos = total_credits.iter().position(|(c, _)| c == &line.currency);
+                    let mut cur_pos = None;
+                    let mut i = 0;
+                    while i < total_credits.len() {
+                        if str_bytes_eq(&total_credits[i].0, &line.currency) {
+                            cur_pos = Some(i);
+                            break;
+                        }
+                        i += 1;
+                    }
                     let cur_total = match cur_pos {
                         Some(i) => &mut total_credits[i].1,
                         None => {

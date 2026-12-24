@@ -1,9 +1,28 @@
 use crate::domain::LedgerEntry;
-use crate::domain::accounting::{Direction, EntryLine, fold_balances_vec, validate_lines_vec};
+use crate::domain::accounting::{
+    CurrencyTotal, Direction, EntryLine, fold_balances_vec, validate_lines_vec,
+};
 use crate::domain::merkle::{ChainVerifier, GENESIS_PREV_HASH, encode_entry_preimage_buf};
 
+#[inline]
+fn str_bytes_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < ab.len() {
+        if ab[i] != bb[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(12)]
 fn proof_validate_lines_conservation_and_overflow() {
     let n: usize = kani::any();
     kani::assume((2..=4).contains(&n));
@@ -15,9 +34,9 @@ fn proof_validate_lines_conservation_and_overflow() {
         let amount_cents: i64 = kani::any();
         lines.push(EntryLine {
             account_code: if i % 2 == 0 {
-                "1000:Cash".to_string()
+                "1000:Cash".to_owned()
             } else {
-                "4000:Rev".to_string()
+                "4000:Rev".to_owned()
             },
             direction: if is_debit {
                 Direction::Debit
@@ -26,9 +45,9 @@ fn proof_validate_lines_conservation_and_overflow() {
             },
             amount_cents,
             currency: if is_usd {
-                "USD".to_string()
+                "USD".to_owned()
             } else {
-                "EUR".to_string()
+                "EUR".to_owned()
             },
         });
     }
@@ -41,16 +60,34 @@ fn proof_validate_lines_conservation_and_overflow() {
 
         for line in &lines {
             assert!(line.amount_cents > 0);
-            match (line.currency.as_str(), line.direction) {
-                ("USD", Direction::Debit) => usd_d += line.amount_cents as i128,
-                ("USD", Direction::Credit) => usd_c += line.amount_cents as i128,
-                ("EUR", Direction::Debit) => eur_d += line.amount_cents as i128,
-                ("EUR", Direction::Credit) => eur_c += line.amount_cents as i128,
-                _ => unreachable!(),
+            if str_bytes_eq(&line.currency, "USD") {
+                match line.direction {
+                    Direction::Debit => usd_d += line.amount_cents as i128,
+                    Direction::Credit => usd_c += line.amount_cents as i128,
+                }
+            } else if str_bytes_eq(&line.currency, "EUR") {
+                match line.direction {
+                    Direction::Debit => eur_d += line.amount_cents as i128,
+                    Direction::Credit => eur_c += line.amount_cents as i128,
+                }
+            } else {
+                unreachable!();
             }
         }
 
-        if let Some((_, usd)) = totals.iter().find(|(c, _)| c == "USD") {
+        let mut usd_total: Option<&CurrencyTotal> = None;
+        let mut eur_total: Option<&CurrencyTotal> = None;
+        let mut i = 0;
+        while i < totals.len() {
+            if str_bytes_eq(&totals[i].0, "USD") {
+                usd_total = Some(&totals[i].1);
+            } else if str_bytes_eq(&totals[i].0, "EUR") {
+                eur_total = Some(&totals[i].1);
+            }
+            i += 1;
+        }
+
+        if let Some(usd) = usd_total {
             assert!(usd.debit_cents > 0);
             assert_eq!(usd.debit_cents, usd.credit_cents);
             assert_eq!(usd.debit_cents as i128, usd_d);
@@ -60,7 +97,7 @@ fn proof_validate_lines_conservation_and_overflow() {
             assert_eq!(usd_c, 0);
         }
 
-        if let Some((_, eur)) = totals.iter().find(|(c, _)| c == "EUR") {
+        if let Some(eur) = eur_total {
             assert!(eur.debit_cents > 0);
             assert_eq!(eur.debit_cents, eur.credit_cents);
             assert_eq!(eur.debit_cents as i128, eur_d);
@@ -73,7 +110,7 @@ fn proof_validate_lines_conservation_and_overflow() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(12)]
 fn proof_fold_balances_conservation() {
     let entry_count: usize = kani::any();
     kani::assume((1..=2).contains(&entry_count));
@@ -83,16 +120,16 @@ fn proof_fold_balances_conservation() {
     let c1 = if kani::any::<bool>() { "USD" } else { "EUR" };
     let e1 = [
         EntryLine {
-            account_code: "1000:Cash".to_string(),
+            account_code: "1000:Cash".to_owned(),
             direction: Direction::Debit,
             amount_cents: amt1,
-            currency: c1.to_string(),
+            currency: c1.to_owned(),
         },
         EntryLine {
-            account_code: "4000:Rev".to_string(),
+            account_code: "4000:Rev".to_owned(),
             direction: Direction::Credit,
             amount_cents: amt1,
-            currency: c1.to_string(),
+            currency: c1.to_owned(),
         },
     ];
 
@@ -101,16 +138,16 @@ fn proof_fold_balances_conservation() {
     let c2 = if kani::any::<bool>() { "USD" } else { "EUR" };
     let e2 = [
         EntryLine {
-            account_code: "1000:Cash".to_string(),
+            account_code: "1000:Cash".to_owned(),
             direction: Direction::Debit,
             amount_cents: amt2,
-            currency: c2.to_string(),
+            currency: c2.to_owned(),
         },
         EntryLine {
-            account_code: "4000:Rev".to_string(),
+            account_code: "4000:Rev".to_owned(),
             direction: Direction::Credit,
             amount_cents: amt2,
-            currency: c2.to_string(),
+            currency: c2.to_owned(),
         },
     ];
 
@@ -120,27 +157,38 @@ fn proof_fold_balances_conservation() {
             .expect("bounded balanced entries must not overflow");
 
     for cur in ["USD", "EUR"] {
-        let deb = total_debits
-            .iter()
-            .find(|(c, _)| c == cur)
-            .map(|(_, v)| *v)
-            .unwrap_or(0);
-        let cred = total_credits
-            .iter()
-            .find(|(c, _)| c == cur)
-            .map(|(_, v)| *v)
-            .unwrap_or(0);
+        let mut deb = 0i64;
+        let mut i = 0;
+        while i < total_debits.len() {
+            if str_bytes_eq(&total_debits[i].0, cur) {
+                deb = total_debits[i].1;
+                break;
+            }
+            i += 1;
+        }
+        let mut cred = 0i64;
+        let mut i = 0;
+        while i < total_credits.len() {
+            if str_bytes_eq(&total_credits[i].0, cur) {
+                cred = total_credits[i].1;
+                break;
+            }
+            i += 1;
+        }
         assert_eq!(deb, cred);
 
         let mut net_sum: i128 = 0;
-        for b in &balances {
-            if b.currency == cur {
+        let mut i = 0;
+        while i < balances.len() {
+            let b = &balances[i];
+            if str_bytes_eq(&b.currency, cur) {
                 assert_eq!(
                     b.net_cents as i128,
                     (b.debit_cents as i128) - (b.credit_cents as i128)
                 );
                 net_sum += b.net_cents as i128;
             }
+            i += 1;
         }
         assert_eq!(net_sum, 0);
     }
