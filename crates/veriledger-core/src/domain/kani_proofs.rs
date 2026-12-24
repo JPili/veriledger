@@ -22,7 +22,7 @@ fn str_bytes_eq(a: &str, b: &str) -> bool {
 }
 
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(7)]
 fn proof_validate_lines_conservation_and_overflow() {
     let n: usize = kani::any();
     kani::assume((2..=3).contains(&n));
@@ -110,7 +110,7 @@ fn proof_validate_lines_conservation_and_overflow() {
 }
 
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(7)]
 fn proof_fold_balances_conservation() {
     let entry_count: usize = kani::any();
     kani::assume((1..=2).contains(&entry_count));
@@ -278,29 +278,38 @@ fn proof_merkle_chain_tamper_detection() {
             let bad_seq: u64 = kani::any();
             kani::assume(bad_seq != 2);
             e2.seq = bad_seq;
+            let res = verifier
+                .step(&e2)
+                .expect("tampered entry must fail verification");
+            assert!(!res.valid);
         }
         1 => {
             let alt: u8 = kani::any();
             let orig = e2.prev_hash.as_bytes()[0];
             kani::assume((b'0'..=b'9').contains(&alt) && alt != orig);
-            let mut tampered = String::with_capacity(64);
-            tampered.push(alt as char);
-            tampered.push_str(&PRECOMPUTED_HASH1[1..]);
-            e2.prev_hash = tampered;
+            let mut buf = [0u8; 64];
+            buf.copy_from_slice(PRECOMPUTED_HASH1.as_bytes());
+            buf[0] = alt;
+            // SAFETY: `PRECOMPUTED_HASH1` is 64 ASCII hex bytes and `alt` is in `'0'..='9'`.
+            e2.prev_hash = unsafe { String::from_utf8_unchecked(buf.to_vec()) };
+            let res = verifier
+                .step(&e2)
+                .expect("tampered entry must fail verification");
+            assert!(!res.valid);
         }
         _ => {
             let alt: u8 = kani::any();
             let orig = e2.entry_hash.as_bytes()[0];
             kani::assume((b'0'..=b'9').contains(&alt) && alt != orig);
-            let mut tampered = String::with_capacity(64);
-            tampered.push(alt as char);
-            tampered.push_str(&PRECOMPUTED_HASH2[1..]);
-            e2.entry_hash = tampered;
+            let mut buf = [0u8; 64];
+            buf.copy_from_slice(PRECOMPUTED_HASH2.as_bytes());
+            buf[0] = alt;
+            // SAFETY: `PRECOMPUTED_HASH2` is 64 ASCII hex bytes and `alt` is in `'0'..='9'`.
+            e2.entry_hash = unsafe { String::from_utf8_unchecked(buf.to_vec()) };
+            let res = verifier
+                .step(&e2)
+                .expect("tampered entry must fail verification");
+            assert!(!res.valid);
         }
     }
-
-    let res = verifier
-        .step(&e2)
-        .expect("tampered entry must fail verification");
-    assert!(!res.valid);
 }
