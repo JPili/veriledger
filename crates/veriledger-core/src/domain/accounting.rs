@@ -97,6 +97,9 @@ fn str_bytes_eq(a: &str, b: &str) -> bool {
     if ab.len() != bb.len() {
         return false;
     }
+    if ab.len() == 3 {
+        return ab[0] == bb[0] && ab[1] == bb[1] && ab[2] == bb[2];
+    }
     let mut i = 0;
     while i < ab.len() {
         if ab[i] != bb[i] {

@@ -1,3 +1,4 @@
+#[cfg(not(kani))]
 use sha2::{Digest, Sha256};
 
 use crate::domain::{LedgerEntry, VerificationResult};
@@ -51,6 +52,7 @@ pub fn encode_entry_preimage_buf<const N: usize>(
 
 /// Computes `SHA256(prev_hash || seq || canonical_json || timestamp_utc)` with explicit
 /// length framing on variable-length segments to guarantee injective preimage encoding.
+#[cfg(not(kani))]
 pub fn compute_entry_hash(
     prev_hash: &str,
     seq: u64,
@@ -83,6 +85,56 @@ pub fn compute_entry_hash(
         out[i * 2] = HEX[(b >> 4) as usize];
         out[i * 2 + 1] = HEX[(b & 0x0f) as usize];
         i += 1;
+    }
+    // SAFETY: `HEX` contains only ASCII hexadecimal bytes (`0x30..=0x39`, `0x61..=0x66`).
+    unsafe { String::from_utf8_unchecked(out.to_vec()) }
+}
+
+/// Fast deterministic 256-bit digest under `#[cfg(kani)]` so CBMC verifies chain linking and
+/// tamper checks across `write_entry_preimage` bytes without 64-round SHA-256 bit-blasting.
+#[cfg(kani)]
+pub fn compute_entry_hash(
+    prev_hash: &str,
+    seq: u64,
+    canonical_json: &str,
+    timestamp_utc: &str,
+) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s0: u64 = 0x243f_6a88_85a3_08d3;
+    let mut s1: u64 = 0x1319_8a2e_0370_7344;
+    let mut s2: u64 = 0xa409_3822_299f_31d0;
+    let mut s3: u64 = 0x082e_fa98_ec4e_6c89;
+    write_entry_preimage(
+        prev_hash.as_bytes(),
+        seq,
+        canonical_json.as_bytes(),
+        timestamp_utc.as_bytes(),
+        |chunk| {
+            let mut j = 0;
+            while j < chunk.len() {
+                let b = chunk[j] as u64;
+                s0 = (s0 ^ b).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                s1 = s1.rotate_left(13) ^ s0;
+                s2 = (s2 ^ (b << 8)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                s3 = s3.rotate_left(29) ^ s2;
+                j += 1;
+            }
+        },
+    );
+    let lanes = [s0, s1, s2, s3];
+    let mut out = [0u8; 64];
+    let mut lane_idx = 0;
+    while lane_idx < 4 {
+        let bytes = lanes[lane_idx].to_le_bytes();
+        let mut byte_idx = 0;
+        while byte_idx < 8 {
+            let b = bytes[byte_idx];
+            let pos = (lane_idx * 8 + byte_idx) * 2;
+            out[pos] = HEX[(b >> 4) as usize];
+            out[pos + 1] = HEX[(b & 0x0f) as usize];
+            byte_idx += 1;
+        }
+        lane_idx += 1;
     }
     // SAFETY: `HEX` contains only ASCII hexadecimal bytes (`0x30..=0x39`, `0x61..=0x66`).
     unsafe { String::from_utf8_unchecked(out.to_vec()) }
