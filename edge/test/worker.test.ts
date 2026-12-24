@@ -794,7 +794,7 @@ test("Neon snapshot fallback returns 202 warming_up when Neon fails and origin t
     assert.equal(calledUrls.length, 3);
     assert.ok(calledUrls[0].includes("neon.tech/sql"));
     assert.ok(calledUrls[1].endsWith("/api/v1/snapshot"));
-    assert.ok(calledUrls[2].endsWith("/healthz"));
+    assert.ok(calledUrls[2].endsWith("/readyz"));
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -1249,25 +1249,67 @@ test("Enforces separate 60/60s GET vs 6/60s write limiters, 300/day DO cap, 402/
     assert.equal(dailyCapResp.headers.get("X-Fallback-Reason"), "daily-write-cap");
     assert.equal(originCalls, originBeforeDaily);
 
-    // 4. 402 and non-JSON 404 fail-fast to Tier-2 HTTP 200; app {"error":"forbidden"} passes through as 403
-    for (const statusCode of [402, 404] as const) {
-      sql.billingState = null;
-      globalThis.fetch = (async () =>
-        new Response(`<html>${statusCode}</html>`, {
-          status: statusCode,
-          headers: { "Content-Type": "text/html" },
-        })) as typeof fetch;
-      const r = await worker.fetch(
-        new Request("https://veriledger-edge.basespan.workers.dev/api/v1/verify", {
-          headers: { "CF-Connecting-IP": "198.51.100.84" },
-        }),
-        env,
-        makeCtx().ctx,
-      );
-      assert.equal(r.status, 200);
-      assert.equal(r.headers.get("X-Demo-Runtime"), "edge-fallback");
-      assert.equal(r.headers.get("X-Fallback-Reason"), "billing-paused-403");
-    }
+    // 4. 402 on API and non-JSON 404 on /healthz (-> /readyz) fail-fast to Tier-2 HTTP 200;
+    //    non-health plain-text 404 on /api/v1/verify passes through without poisoning billingState;
+    //    app {"error":"forbidden"} passes through as 403
+    sql.billingState = null;
+    globalThis.fetch = (async () =>
+      new Response("<html>402</html>", {
+        status: 402,
+        headers: { "Content-Type": "text/html" },
+      })) as typeof fetch;
+    const r402 = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/api/v1/verify", {
+        headers: { "CF-Connecting-IP": "198.51.100.84" },
+      }),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(r402.status, 200);
+    assert.equal(r402.headers.get("X-Demo-Runtime"), "edge-fallback");
+    assert.equal(r402.headers.get("X-Fallback-Reason"), "billing-paused-403");
+
+    sql.billingState = null;
+    let healthProbeUrl = "";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      healthProbeUrl = typeof input === "string" ? input : input.toString();
+      return new Response("<html>404</html>", {
+        status: 404,
+        headers: { "Content-Type": "text/html" },
+      });
+    }) as typeof fetch;
+    const health404 = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/healthz", {
+        headers: { "CF-Connecting-IP": "198.51.100.84" },
+      }),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(health404.status, 200);
+    assert.equal(health404.headers.get("X-Demo-Runtime"), "edge-fallback");
+    assert.equal(health404.headers.get("X-Fallback-Reason"), "billing-paused-403");
+    assert.ok(healthProbeUrl.endsWith("/readyz"));
+    assert.equal(sql.billingState?.paused, 1);
+
+    // Non-health plain-text 404 passes through with X-Demo-Runtime: live-origin and does NOT poison billingState
+    sql.billingState = null;
+    globalThis.fetch = (async () =>
+      new Response("plain not found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain" },
+      })) as typeof fetch;
+    const nonHealth404 = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/api/v1/verify", {
+        headers: { "CF-Connecting-IP": "198.51.100.84" },
+      }),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(nonHealth404.status, 404);
+    assert.equal(nonHealth404.headers.get("X-Demo-Runtime"), "live-origin");
+    assert.equal(nonHealth404.headers.get("Cache-Control"), "no-store");
+    assert.equal(await nonHealth404.text(), "plain not found");
+    assert.equal(sql.billingState, null);
 
     sql.billingState = null;
     globalThis.fetch = (async () =>
@@ -1332,6 +1374,120 @@ test("Enforces separate 60/60s GET vs 6/60s write limiters, 300/day DO cap, 402/
     );
     assert.equal(drpcRes, null);
     assert.deepEqual(calledRpcHosts, ["https://sepolia.base.org"]);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("R1: enforces allowlist (404 unknown, 405 wrong method, HEAD empty body) and 10x 404-flood anti-poisoning", async () => {
+  resetL1CacheForTests();
+  const prevFetch = globalThis.fetch;
+
+  try {
+    let originCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      originCalls += 1;
+      if (url.endsWith("/api/snapshot")) {
+        return new Response(
+          JSON.stringify({
+            status: "ready",
+            ready: true,
+            head_seq: 0,
+            head_hash: GENESIS_PREV_HASH,
+            chain_valid: true,
+            tamper_active: false,
+            entries: [],
+            balances: [],
+            recent_traces: [],
+            fixtures: [],
+            generated_at_utc: "2026-12-24T00:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "ok", ready: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const { env, sql } = makeEnv();
+
+    // 1. 10x 404-flood on unknown routes -> 404 JSON, 0 origin calls, 0 billing poisoning
+    for (let i = 1; i <= 10; i++) {
+      const path = i % 2 === 0 ? "/api/unknown/route" : `/api/v1/nonexistent-probe-${i}`;
+      const r = await worker.fetch(
+        new Request(`https://veriledger-edge.basespan.workers.dev${path}`, {
+          headers: { "CF-Connecting-IP": "198.51.100.91" },
+        }),
+        env,
+        makeCtx().ctx,
+      );
+      assert.equal(r.status, 404);
+      assert.equal(r.headers.get("Content-Type"), "application/json; charset=utf-8");
+      assert.equal(r.headers.get("Cache-Control"), "no-store");
+      assert.equal(r.headers.get("Content-Security-Policy"), "default-src 'none'");
+      assert.equal(r.headers.get("X-Content-Type-Options"), "nosniff");
+    }
+    assert.equal(originCalls, 0);
+    assert.equal(sql.billingState, null);
+    assert.equal(sql.readRate.size, 0);
+
+    // 2. Subsequent GET /api/snapshot & GET /healthz remain live-origin
+    const snap = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/api/snapshot"),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(snap.status, 200);
+    assert.equal(snap.headers.get("X-Demo-Runtime"), "live-origin");
+
+    const hz = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/healthz"),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(hz.status, 200);
+    assert.equal(hz.headers.get("X-Demo-Runtime"), "live-origin");
+
+    // 3. 405 Method Not Allowed on known routes with 0 origin calls
+    const callsBefore405 = originCalls;
+    for (const [method, path, expectedAllow] of [
+      ["POST", "/api/v1/verify", "GET, HEAD"],
+      ["DELETE", "/api/v1/entries", "GET, HEAD, POST"],
+      ["GET", "/api/v1/simulate-tamper", "POST"],
+    ] as const) {
+      const r = await worker.fetch(
+        new Request(`https://veriledger-edge.basespan.workers.dev${path}`, { method }),
+        env,
+        makeCtx().ctx,
+      );
+      assert.equal(r.status, 405);
+      assert.equal(r.headers.get("Allow"), expectedAllow);
+      assert.equal(r.headers.get("Content-Type"), "application/json; charset=utf-8");
+      assert.equal(r.headers.get("Cache-Control"), "no-store");
+    }
+    assert.equal(originCalls, callsBefore405);
+
+    // 4. HEAD returns 200 with empty body on read/health routes
+    for (const path of [
+      "/healthz",
+      "/api/snapshot",
+      "/api/v1/verify",
+      "/api/v1/validate/fixtures",
+      "/api/v1/chain/usdc-stream",
+    ]) {
+      const r = await worker.fetch(
+        new Request(`https://veriledger-edge.basespan.workers.dev${path}`, {
+          method: "HEAD",
+        }),
+        env,
+        makeCtx().ctx,
+      );
+      assert.equal(r.status, 200, `HEAD ${path} should return 200`);
+      assert.equal(await r.text(), "", `HEAD ${path} must have empty body`);
+    }
   } finally {
     globalThis.fetch = prevFetch;
   }

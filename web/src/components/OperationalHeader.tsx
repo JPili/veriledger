@@ -114,6 +114,15 @@ export function OperationalHeader({
               <span>Chaos &amp; Trace Bench</span>
               <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
             </a>
+            <a
+              className="suite-link"
+              href="https://turnbench-rtc.basespan.workers.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>TurnBench RTC</span>
+              <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+            </a>
           </div>
         </div>
       </nav>

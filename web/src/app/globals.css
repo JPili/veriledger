@@ -917,6 +917,7 @@ a {
 .data-table th.num,
 .data-table td.num {
   text-align: right;
+  white-space: nowrap;
 }
 
 .text-secondary {
@@ -1551,6 +1552,12 @@ a {
   .replay-field {
     flex: 1 1 120px;
     width: auto;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 8px;
+    font-size: var(--text-xs);
   }
 
   .btn,

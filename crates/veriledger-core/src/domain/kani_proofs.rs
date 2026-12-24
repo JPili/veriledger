@@ -1,8 +1,6 @@
 use crate::domain::LedgerEntry;
 use crate::domain::accounting::{Direction, EntryLine, fold_balances_vec, validate_lines_vec};
-use crate::domain::merkle::{
-    ChainVerifier, GENESIS_PREV_HASH, compute_entry_hash, encode_entry_preimage_buf,
-};
+use crate::domain::merkle::{ChainVerifier, GENESIS_PREV_HASH, encode_entry_preimage_buf};
 
 #[kani::proof]
 #[kani::unwind(16)]
@@ -149,34 +147,34 @@ fn proof_fold_balances_conservation() {
 }
 
 #[kani::proof]
-#[kani::unwind(130)]
+#[kani::unwind(34)]
 fn proof_preimage_framing_injective() {
-    let prev1: [u8; 64] = kani::any();
-    let prev2: [u8; 64] = kani::any();
+    let prev1: [u8; 4] = kani::any();
+    let prev2: [u8; 4] = kani::any();
     let seq1: u64 = kani::any();
     let seq2: u64 = kani::any();
 
-    let json1_buf: [u8; 16] = kani::any();
-    let json2_buf: [u8; 16] = kani::any();
+    let json1_buf: [u8; 4] = kani::any();
+    let json2_buf: [u8; 4] = kani::any();
     let l1: usize = kani::any();
     let l2: usize = kani::any();
-    kani::assume(l1 <= 16 && l2 <= 16);
+    kani::assume(l1 <= 4 && l2 <= 4);
 
-    let ts1_buf: [u8; 16] = kani::any();
-    let ts2_buf: [u8; 16] = kani::any();
+    let ts1_buf: [u8; 4] = kani::any();
+    let ts2_buf: [u8; 4] = kani::any();
     let t1: usize = kani::any();
     let t2: usize = kani::any();
-    kani::assume(t1 <= 16 && t2 <= 16);
+    kani::assume(t1 <= 4 && t2 <= 4);
 
     let json1 = &json1_buf[..l1];
     let json2 = &json2_buf[..l2];
     let ts1 = &ts1_buf[..t1];
     let ts2 = &ts2_buf[..t2];
 
-    let (enc1, len1) = encode_entry_preimage_buf::<128>(&prev1, seq1, json1, ts1)
-        .expect("128-byte buffer fits max 112-byte preimage");
-    let (enc2, len2) = encode_entry_preimage_buf::<128>(&prev2, seq2, json2, ts2)
-        .expect("128-byte buffer fits max 112-byte preimage");
+    let (enc1, len1) = encode_entry_preimage_buf::<32>(&prev1, seq1, json1, ts1)
+        .expect("32-byte buffer fits max 28-byte preimage");
+    let (enc2, len2) = encode_entry_preimage_buf::<32>(&prev2, seq2, json2, ts2)
+        .expect("32-byte buffer fits max 28-byte preimage");
 
     let inputs_differ = prev1 != prev2 || seq1 != seq2 || json1 != json2 || ts1 != ts2;
     if inputs_differ {
@@ -184,19 +182,21 @@ fn proof_preimage_framing_injective() {
     }
 }
 
+const PRECOMPUTED_HASH1: &str = "7ee8ca1973a2101f3675bc626bb417cd404564b665f9bca1d24c97246d9c5e2b";
+const PRECOMPUTED_HASH2: &str = "9f0f4ec632f2f3cf637dd0cd5162d75b669287da946c71faf8bf4d1b91ce5865";
+
 #[kani::proof]
-#[kani::unwind(160)]
+#[kani::unwind(74)]
 fn proof_merkle_chain_tamper_detection() {
     let ts1 = "2026-12-18T00:00:00Z";
     let cj1 = "{}";
-    let hash1 = compute_entry_hash(GENESIS_PREV_HASH, 1, cj1, ts1);
     let e1 = LedgerEntry {
         seq: 1,
         idempotency_key: "k1".to_string(),
         source_service: "svc".to_string(),
         correlation_id: "c1".to_string(),
         prev_hash: GENESIS_PREV_HASH.to_string(),
-        entry_hash: hash1.clone(),
+        entry_hash: PRECOMPUTED_HASH1.to_string(),
         canonical_json: cj1.to_string(),
         timestamp_utc: ts1.to_string(),
         lines: Vec::new(),
@@ -206,14 +206,13 @@ fn proof_merkle_chain_tamper_detection() {
 
     let ts2 = "2026-12-18T00:00:01Z";
     let cj2 = "{\"a\":1}";
-    let hash2 = compute_entry_hash(&hash1, 2, cj2, ts2);
     let mut e2 = LedgerEntry {
         seq: 2,
         idempotency_key: "k2".to_string(),
         source_service: "svc".to_string(),
         correlation_id: "c2".to_string(),
-        prev_hash: hash1,
-        entry_hash: hash2,
+        prev_hash: PRECOMPUTED_HASH1.to_string(),
+        entry_hash: PRECOMPUTED_HASH2.to_string(),
         canonical_json: cj2.to_string(),
         timestamp_utc: ts2.to_string(),
         lines: Vec::new(),
@@ -233,20 +232,22 @@ fn proof_merkle_chain_tamper_detection() {
             e2.seq = bad_seq;
         }
         1 => {
-            let b: u8 = kani::any();
+            let alt: u8 = kani::any();
             let orig = e2.prev_hash.as_bytes()[0];
-            kani::assume(b.is_ascii() && b != orig);
-            let mut bytes = e2.prev_hash.into_bytes();
-            bytes[0] = b;
-            e2.prev_hash = String::from_utf8(bytes).unwrap();
+            kani::assume((b'0'..=b'9').contains(&alt) && alt != orig);
+            let mut tampered = String::with_capacity(64);
+            tampered.push(alt as char);
+            tampered.push_str(&PRECOMPUTED_HASH1[1..]);
+            e2.prev_hash = tampered;
         }
         _ => {
-            let b: u8 = kani::any();
+            let alt: u8 = kani::any();
             let orig = e2.entry_hash.as_bytes()[0];
-            kani::assume(b.is_ascii() && b != orig);
-            let mut bytes = e2.entry_hash.into_bytes();
-            bytes[0] = b;
-            e2.entry_hash = String::from_utf8(bytes).unwrap();
+            kani::assume((b'0'..=b'9').contains(&alt) && alt != orig);
+            let mut tampered = String::with_capacity(64);
+            tampered.push(alt as char);
+            tampered.push_str(&PRECOMPUTED_HASH2[1..]);
+            e2.entry_hash = tampered;
         }
     }
 

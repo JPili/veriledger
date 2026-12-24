@@ -111,7 +111,7 @@ test.beforeAll(async () => {
         sendApi(202, {
           status: "warming_up",
           ready: false,
-          retry_after_ms: 450,
+          retry_after_ms: 900,
           phase: "rehydrating",
         });
         return;
@@ -298,6 +298,14 @@ test("static export serves with wasm-unsafe-eval CSP, 0 console/CSP errors, runt
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   warmingOnce = true;
+  await page.addInitScript(() => {
+    window.addEventListener("securitypolicyviolation", (ev) => {
+      (window as unknown as { __cspViolations?: string[] }).__cspViolations ??= [];
+      (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+        `${ev.violatedDirective}:${ev.blockedURI}`,
+      );
+    });
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl);
 
@@ -306,6 +314,25 @@ test("static export serves with wasm-unsafe-eval CSP, 0 console/CSP errors, runt
   await expect(page.getByTestId("runtime-mode-chip")).toContainText("LIVE ORIGIN", {
     timeout: 10_000,
   });
+
+  // Suite navigation strip renders all 4 Surface-2 consoles cleanly
+  const suiteNav = page.getByTestId("suite-nav");
+  await expect(suiteNav.getByRole("link", { name: "ActGuard Console" })).toHaveAttribute(
+    "href",
+    "https://actguard-console.basespan.workers.dev",
+  );
+  await expect(suiteNav.getByRole("link", { name: "VeriLedger Explorer" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(suiteNav.getByRole("link", { name: "Chaos & Trace Bench" })).toHaveAttribute(
+    "href",
+    "https://actguard-infra-chaos-edge.basespan.workers.dev",
+  );
+  await expect(suiteNav.getByRole("link", { name: "TurnBench RTC" })).toHaveAttribute(
+    "href",
+    "https://turnbench-rtc.basespan.workers.dev",
+  );
 
   // Switch to edge-fallback runtime and verify pill updates on refresh
   runtimeMode = "edge-fallback";
@@ -339,6 +366,55 @@ test("static export serves with wasm-unsafe-eval CSP, 0 console/CSP errors, runt
   await page.getByTestId("tab-traces").click();
   await expect(page.getByTestId("panel-trace-waterfall")).toBeVisible();
 
+  const desktopOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(desktopOverflow).toBe(false);
+  const cspViolations = await page.evaluate(
+    () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [],
+  );
+  expect(cspViolations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("mobile 390x844 layout renders with zero horizontal overflow, all 4 suite links, and zero console/CSP errors", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  await page.addInitScript(() => {
+    window.addEventListener("securitypolicyviolation", (ev) => {
+      (window as unknown as { __cspViolations?: string[] }).__cspViolations ??= [];
+      (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+        `${ev.violatedDirective}:${ev.blockedURI}`,
+      );
+    });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+  await expect(page.getByTestId("runtime-mode-chip")).toContainText("LIVE ORIGIN");
+  await expect(page.getByTestId("suite-nav").getByRole("link", { name: "TurnBench RTC" })).toHaveAttribute(
+    "href",
+    "https://turnbench-rtc.basespan.workers.dev",
+  );
+  await expect(page.getByTestId("merkle-chain-list")).toBeVisible();
+  await expect(page.getByTestId("balances-table")).toContainText("1000:Cash");
+
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(mobileOverflow).toBe(false);
+  const cspViolations = await page.evaluate(
+    () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [],
+  );
+  expect(cspViolations).toEqual([]);
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

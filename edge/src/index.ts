@@ -559,12 +559,14 @@ async function wakeOriginViaGateDO(
     // Fall back to direct one-shot wake if DO stub mock lacks triggerWake.
   }
 
+  const normalizedPrefix = originPrefix.replace(/\/+$/, "");
+  const wakeTarget = `${originBase}${normalizedPrefix ? `${normalizedPrefix}/healthz` : "/readyz"}`;
   const headers = new Headers();
   if (secret) {
     headers.set("X-Origin-Secret", secret);
   }
   try {
-    const resp = await fetch(`${originBase}${originPrefix}/healthz`, {
+    const resp = await fetch(wakeTarget, {
       method: "GET",
       headers,
       signal: AbortSignal.timeout(WAKE_TIMEOUT_MS),
@@ -878,7 +880,7 @@ async function refreshSnapshotFromNeonOrOrigin(
     };
   }
 
-  if (upstream.status === 403 || upstream.status === 404) {
+  if (upstream.status === 403) {
     const check = await isStructuredAppErrorJson(upstream);
     if (!check.isAppError) {
       await recordBillingPaused(env, upstream.status);
@@ -893,10 +895,26 @@ async function refreshSnapshotFromNeonOrOrigin(
     }
     const errHeaders = sanitizeResponseHeaders(upstream.headers, traceId);
     errHeaders.set("Cache-Control", "no-store");
+    errHeaders.set("Content-Security-Policy", "default-src 'none'");
     errHeaders.set("X-Demo-Runtime", "live-origin");
     return {
       response: new Response(request.method === "HEAD" ? null : check.bodyText, {
         status: upstream.status,
+        statusText: upstream.statusText,
+        headers: errHeaders,
+      }),
+    };
+  }
+
+  if (upstream.status === 404) {
+    const bodyText = await upstream.text();
+    const errHeaders = sanitizeResponseHeaders(upstream.headers, traceId);
+    errHeaders.set("Cache-Control", "no-store");
+    errHeaders.set("Content-Security-Policy", "default-src 'none'");
+    errHeaders.set("X-Demo-Runtime", "live-origin");
+    return {
+      response: new Response(request.method === "HEAD" ? null : bodyText, {
+        status: 404,
         statusText: upstream.statusText,
         headers: errHeaders,
       }),
@@ -1155,6 +1173,38 @@ async function checkReadRateLimit(
   return true;
 }
 
+const VERILEDGER_ROUTE_METHODS: Readonly<Record<string, readonly string[]>> = {
+  "/healthz": ["GET", "HEAD"],
+  "/api/snapshot": ["GET", "HEAD"],
+  "/api/v1/snapshot": ["GET", "HEAD"],
+  "/api/v1/validate/fixtures": ["GET", "HEAD"],
+  "/api/v1/chain/usdc-stream": ["GET", "HEAD"],
+  "/api/v1/entries": ["GET", "HEAD", "POST"],
+  "/api/v1/verify": ["GET", "HEAD"],
+  "/api/v1/replay": ["GET", "HEAD"],
+  "/api/v1/traces": ["GET", "HEAD"],
+  "/api/v1/simulate-tamper": ["POST"],
+  "/api/v1/simulate-tamper/reset": ["POST"],
+  "/api/v1/validate": ["POST"],
+  "/api/v1/reconcile/usdc": ["POST"],
+};
+
+function matchAllowedVeriledgerMethods(pathname: string): readonly string[] | null {
+  return VERILEDGER_ROUTE_METHODS[pathname] ?? null;
+}
+
+async function stripBodyIfHead(method: string, response: Response): Promise<Response> {
+  if (method !== "HEAD" || response.body === null) {
+    return response;
+  }
+  await response.body.cancel().catch(() => {});
+  return new Response(null, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 async function handleApiProxy(
   request: Request,
   env: Env,
@@ -1165,21 +1215,24 @@ async function handleApiProxy(
 
   // Serve static zero-PII synthetic fixtures directly from edge without waking Render.
   if (
-    request.method === "GET" &&
+    (request.method === "GET" || request.method === "HEAD") &&
     url.pathname === "/api/v1/validate/fixtures"
   ) {
-    return new Response(JSON.stringify(BUILTIN_FIXTURES), {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "public, max-age=300",
-        "Content-Security-Policy": "default-src 'none'",
-        "X-Edge-Cache": "STATIC",
-        "X-Demo-Runtime": "live-origin",
-        "X-Content-Type-Options": "nosniff",
-        "X-Trace-Id": traceId,
+    return new Response(
+      request.method === "HEAD" ? null : JSON.stringify(BUILTIN_FIXTURES),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+          "Content-Security-Policy": "default-src 'none'",
+          "X-Edge-Cache": "STATIC",
+          "X-Demo-Runtime": "live-origin",
+          "X-Content-Type-Options": "nosniff",
+          "X-Trace-Id": traceId,
+        },
       },
-    });
+    );
   }
 
   if (url.pathname === "/api/v1/chain/usdc-stream") {
@@ -1292,13 +1345,20 @@ async function handleApiProxy(
 
   const originPrefix = normalizeOriginPrefix(env.ORIGIN_API_PREFIX);
   const upstreamHeaders = buildUpstreamHeaders(request, env, traceId);
+  const upstreamPath =
+    url.pathname === "/healthz"
+      ? originPrefix
+        ? "/healthz"
+        : "/readyz"
+      : url.pathname;
+  const upstreamMethod = request.method === "HEAD" ? "GET" : request.method;
 
   let upstream: Response;
   try {
     upstream = await fetch(
-      `${originBase}${originPrefix}${url.pathname}${url.search}`,
+      `${originBase}${originPrefix}${upstreamPath}${url.search}`,
       {
-        method: request.method,
+        method: upstreamMethod,
         headers: upstreamHeaders,
         body:
           request.method === "GET" || request.method === "HEAD"
@@ -1318,7 +1378,7 @@ async function handleApiProxy(
     return buildFallbackApiResponse(url.pathname, traceId, "billing-paused-403");
   }
 
-  if (upstream.status === 403 || upstream.status === 404) {
+  if (upstream.status === 403) {
     const check = await isStructuredAppErrorJson(upstream);
     if (!check.isAppError) {
       await recordBillingPaused(env, upstream.status);
@@ -1330,6 +1390,23 @@ async function handleApiProxy(
     responseHeaders.set("X-Demo-Runtime", "live-origin");
     return new Response(check.bodyText, {
       status: upstream.status,
+      statusText: upstream.statusText,
+      headers: responseHeaders,
+    });
+  }
+
+  if (upstream.status === 404) {
+    const check = await isStructuredAppErrorJson(upstream);
+    if (url.pathname === "/healthz" && !check.isAppError) {
+      await recordBillingPaused(env, 404);
+      return buildFallbackApiResponse(url.pathname, traceId, "billing-paused-403");
+    }
+    const responseHeaders = sanitizeResponseHeaders(upstream.headers, traceId);
+    responseHeaders.set("Cache-Control", "no-store");
+    responseHeaders.set("Content-Security-Policy", "default-src 'none'");
+    responseHeaders.set("X-Demo-Runtime", "live-origin");
+    return new Response(check.bodyText, {
+      status: 404,
       statusText: upstream.statusText,
       headers: responseHeaders,
     });
@@ -1376,15 +1453,37 @@ const worker = {
     const url = new URL(request.url);
     const traceId = extractTraceId(request);
 
-    if (
-      url.pathname === "/api/snapshot" ||
-      url.pathname === "/api/v1/snapshot"
-    ) {
-      return handleSnapshot(request, env, ctx, traceId);
-    }
-
     if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") {
-      return handleApiProxy(request, env, ctx, traceId);
+      const allowedMethods = matchAllowedVeriledgerMethods(url.pathname);
+      if (!allowedMethods) {
+        return stripBodyIfHead(
+          request.method,
+          jsonErrorResponse(
+            404,
+            "NOT_FOUND",
+            `Route not found: ${url.pathname}`,
+            traceId,
+          ),
+        );
+      }
+      if (!allowedMethods.includes(request.method)) {
+        return stripBodyIfHead(
+          request.method,
+          jsonErrorResponse(
+            405,
+            "METHOD_NOT_ALLOWED",
+            `Method ${request.method} not allowed for ${url.pathname}`,
+            traceId,
+            { Allow: allowedMethods.join(", ") },
+          ),
+        );
+      }
+
+      const resp =
+        url.pathname === "/api/snapshot" || url.pathname === "/api/v1/snapshot"
+          ? await handleSnapshot(request, env, ctx, traceId)
+          : await handleApiProxy(request, env, ctx, traceId);
+      return stripBodyIfHead(request.method, resp);
     }
 
     const assetResp = await env.ASSETS.fetch(request);

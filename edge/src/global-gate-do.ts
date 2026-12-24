@@ -468,7 +468,8 @@ export class GlobalGateDO extends DurableObject<GlobalGateEnv> {
       DEFAULT_WAKE_POLL_INTERVAL_MS,
     );
 
-    const target = `${originBase}${originPrefix}/healthz`;
+    const normalizedPrefix = originPrefix.replace(/\/+$/, "");
+    const target = `${originBase}${normalizedPrefix ? `${normalizedPrefix}/healthz` : "/readyz"}`;
     const headers: Record<string, string> = {};
     if (originSecret) {
       headers["X-Origin-Secret"] = originSecret;
@@ -485,7 +486,7 @@ export class GlobalGateDO extends DurableObject<GlobalGateEnv> {
         status = resp.status;
         await resp.body?.cancel().catch(() => {});
 
-        // Fail-fast on 402/403/404: /healthz is unauthenticated and never returns app RBAC errors.
+        // Fail-fast on 402/403/404: health probe is unauthenticated and never returns app RBAC errors.
         if (status === 402 || status === 403 || status === 404) {
           await this.setBillingPaused(status, "billing-paused-403");
           this.ctx.storage.sql.exec(

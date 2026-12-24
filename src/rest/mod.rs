@@ -113,6 +113,7 @@ pub fn build_router(
 
     let api = Router::new()
         .route("/healthz", get(healthz))
+        .route("/readyz", get(healthz))
         .route("/api/snapshot", get(get_snapshot))
         .route("/api/v1/snapshot", get(get_snapshot))
         .route("/api/v1/entries", get(list_entries).post(append_entry))

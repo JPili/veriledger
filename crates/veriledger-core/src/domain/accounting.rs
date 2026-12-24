@@ -67,7 +67,10 @@ pub fn validate_account_code(code: &str) -> Result<(), DomainError> {
     {
         return Err(DomainError::Validation {
             code: "INVALID_ACCOUNT_CODE",
+            #[cfg(not(kani))]
             message: format!("account_code '{code}' contains invalid characters"),
+            #[cfg(kani)]
+            message: "account_code contains invalid characters".to_string(),
         });
     }
     Ok(())
@@ -78,7 +81,10 @@ pub fn validate_currency(currency: &str) -> Result<(), DomainError> {
     if bytes.len() != 3 || !bytes.iter().all(|b| b.is_ascii_uppercase()) {
         return Err(DomainError::Validation {
             code: "INVALID_CURRENCY",
+            #[cfg(not(kani))]
             message: format!("currency '{currency}' must be 3 uppercase ASCII letters"),
+            #[cfg(kani)]
+            message: "currency must be 3 uppercase ASCII letters".to_string(),
         });
     }
     Ok(())
@@ -90,22 +96,28 @@ pub fn validate_lines_vec(
     if lines.len() < 2 {
         return Err(DomainError::Validation {
             code: "INSUFFICIENT_LINES",
+            #[cfg(not(kani))]
             message: format!("at least 2 entry lines required, got {}", lines.len()),
+            #[cfg(kani)]
+            message: "at least 2 entry lines required".to_string(),
         });
     }
 
     let mut sums: Vec<(String, i64, i64)> = Vec::new();
 
-    for (idx, line) in lines.iter().enumerate() {
+    for (_idx, line) in lines.iter().enumerate() {
         validate_account_code(&line.account_code)?;
         validate_currency(&line.currency)?;
         if line.amount_cents <= 0 {
             return Err(DomainError::Validation {
                 code: "NON_POSITIVE_AMOUNT",
+                #[cfg(not(kani))]
                 message: format!(
-                    "line {idx} amount_cents must be > 0, got {}",
+                    "line {_idx} amount_cents must be > 0, got {}",
                     line.amount_cents
                 ),
+                #[cfg(kani)]
+                message: "line amount_cents must be > 0".to_string(),
             });
         }
 

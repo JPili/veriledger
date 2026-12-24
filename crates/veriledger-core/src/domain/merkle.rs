@@ -57,6 +57,7 @@ pub fn compute_entry_hash(
     canonical_json: &str,
     timestamp_utc: &str,
 ) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hasher = Sha256::new();
     write_entry_preimage(
         prev_hash.as_bytes(),
@@ -65,7 +66,13 @@ pub fn compute_entry_hash(
         timestamp_utc.as_bytes(),
         |chunk| hasher.update(chunk),
     );
-    hex::encode(hasher.finalize())
+    let digest = hasher.finalize();
+    let mut s = String::with_capacity(64);
+    for b in digest {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
 }
 
 pub struct ChainVerifier {
@@ -103,10 +110,13 @@ impl ChainVerifier {
                 corrupted_seq: Some(self.expected_seq),
                 expected_hash: Some(self.expected_prev_hash.clone()),
                 actual_hash: Some(entry.entry_hash.clone()),
+                #[cfg(not(kani))]
                 reason: Some(format!(
                     "sequence gap: expected seq {}, found {}",
                     self.expected_seq, entry.seq
                 )),
+                #[cfg(kani)]
+                reason: Some("sequence gap".to_string()),
             });
         }
 
@@ -119,10 +129,13 @@ impl ChainVerifier {
                 corrupted_seq: Some(entry.seq),
                 expected_hash: Some(self.expected_prev_hash.clone()),
                 actual_hash: Some(entry.prev_hash.clone()),
+                #[cfg(not(kani))]
                 reason: Some(format!(
                     "prev_hash mismatch at seq {}: expected {}, found {}",
                     entry.seq, self.expected_prev_hash, entry.prev_hash
                 )),
+                #[cfg(kani)]
+                reason: Some("prev_hash mismatch".to_string()),
             });
         }
 
@@ -142,10 +155,13 @@ impl ChainVerifier {
                 corrupted_seq: Some(entry.seq),
                 expected_hash: Some(recomputed),
                 actual_hash: Some(entry.entry_hash.clone()),
+                #[cfg(not(kani))]
                 reason: Some(format!(
                     "entry_hash mismatch at seq {}: content altered after commit",
                     entry.seq
                 )),
+                #[cfg(kani)]
+                reason: Some("entry_hash mismatch: content altered after commit".to_string()),
             });
         }
 
@@ -220,4 +236,51 @@ fn safe_slice(s: &str, mut start: usize, mut end: usize) -> String {
         end -= 1;
     }
     s.get(start..end).unwrap_or(s).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn precomputed_kani_chain_hashes_match_compute_entry_hash() {
+        const HASH1: &str = "7ee8ca1973a2101f3675bc626bb417cd404564b665f9bca1d24c97246d9c5e2b";
+        const HASH2: &str = "9f0f4ec632f2f3cf637dd0cd5162d75b669287da946c71faf8bf4d1b91ce5865";
+
+        let computed1 = compute_entry_hash(GENESIS_PREV_HASH, 1, "{}", "2026-12-18T00:00:00Z");
+        assert_eq!(computed1, HASH1);
+
+        let computed2 = compute_entry_hash(HASH1, 2, "{\"a\":1}", "2026-12-18T00:00:01Z");
+        assert_eq!(computed2, HASH2);
+    }
+
+    #[test]
+    fn mutation_b2_causes_bounded_preimage_collision() {
+        fn encode_without_json_len(
+            prev_hash: &[u8],
+            seq: u64,
+            canonical_json: &[u8],
+            timestamp_utc: &[u8],
+        ) -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(prev_hash);
+            out.extend_from_slice(&seq.to_be_bytes());
+            out.extend_from_slice(canonical_json);
+            out.extend_from_slice(&(timestamp_utc.len() as u32).to_be_bytes());
+            out.extend_from_slice(timestamp_utc);
+            out
+        }
+
+        let prev = [0x11u8; 4];
+        let seq = 42u64;
+        let enc1 = encode_without_json_len(&prev, seq, &[], &[0, 0, 0, 0]);
+        let enc2 = encode_without_json_len(&prev, seq, &[0, 0, 0, 4], &[]);
+        assert_eq!(enc1, enc2);
+
+        let (framed1, len1) =
+            encode_entry_preimage_buf::<32>(&prev, seq, &[], &[0, 0, 0, 0]).unwrap();
+        let (framed2, len2) =
+            encode_entry_preimage_buf::<32>(&prev, seq, &[0, 0, 0, 4], &[]).unwrap();
+        assert_ne!(&framed1[..len1], &framed2[..len2]);
+    }
 }
