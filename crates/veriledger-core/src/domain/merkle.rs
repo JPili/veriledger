@@ -76,12 +76,16 @@ pub fn compute_entry_hash(
         );
         hasher.finalize()
     };
-    let mut s = String::with_capacity(64);
-    for b in digest {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 32 {
+        let b = digest[i];
+        out[i * 2] = HEX[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b & 0x0f) as usize];
+        i += 1;
     }
-    s
+    // SAFETY: `HEX` contains only ASCII hexadecimal bytes (`0x30..=0x39`, `0x61..=0x66`).
+    unsafe { String::from_utf8_unchecked(out.to_vec()) }
 }
 
 pub struct ChainVerifier {
