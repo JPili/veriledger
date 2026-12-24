@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[1/4] Running clean Kani verification across all 4 harnesses..."
-cargo kani -p veriledger-core --features sha2/force-soft
+cargo kani -p veriledger-core
 
 echo "[2/4] Running Mutation A (drop debit == credit conservation check in accounting.rs)..."
 python3 -B - <<'PY'
@@ -33,7 +33,7 @@ assert target in src, f"Mutation A target not found in {path}"
 path.write_text(src.replace(target, replacement, 1), encoding="utf-8")
 PY
 
-if cargo kani -p veriledger-core --features sha2/force-soft --harness proof_validate_lines_conservation_and_overflow; then
+if cargo kani -p veriledger-core --harness proof_validate_lines_conservation_and_overflow; then
   echo "ERROR: Mutation A unexpectedly passed Kani!" >&2
   exit 1
 else
@@ -54,7 +54,7 @@ assert target in src, f"Mutation B1 target not found in {path}"
 path.write_text(src.replace(target, replacement, 1), encoding="utf-8")
 PY
 
-if cargo kani -p veriledger-core --features sha2/force-soft --harness proof_merkle_chain_tamper_detection; then
+if cargo kani -p veriledger-core --harness proof_merkle_chain_tamper_detection; then
   echo "ERROR: Mutation B1 unexpectedly passed Kani!" >&2
   exit 1
 else
@@ -75,7 +75,7 @@ assert target in src, f"Mutation B2 target not found in {path}"
 path.write_text(src.replace(target, replacement, 1), encoding="utf-8")
 PY
 
-if cargo kani -p veriledger-core --features sha2/force-soft --harness proof_preimage_framing_injective; then
+if cargo kani -p veriledger-core --harness proof_preimage_framing_injective; then
   echo "ERROR: Mutation B2 unexpectedly passed Kani!" >&2
   exit 1
 else

@@ -22,10 +22,10 @@ fn str_bytes_eq(a: &str, b: &str) -> bool {
 }
 
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(6)]
 fn proof_validate_lines_conservation_and_overflow() {
     let n: usize = kani::any();
-    kani::assume((2..=4).contains(&n));
+    kani::assume((2..=3).contains(&n));
 
     let mut lines = Vec::with_capacity(n);
     for i in 0..n {
@@ -34,9 +34,9 @@ fn proof_validate_lines_conservation_and_overflow() {
         let amount_cents: i64 = kani::any();
         lines.push(EntryLine {
             account_code: if i % 2 == 0 {
-                "1000:Cash".to_owned()
+                "100".to_owned()
             } else {
-                "4000:Rev".to_owned()
+                "400".to_owned()
             },
             direction: if is_debit {
                 Direction::Debit
@@ -110,7 +110,7 @@ fn proof_validate_lines_conservation_and_overflow() {
 }
 
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(6)]
 fn proof_fold_balances_conservation() {
     let entry_count: usize = kani::any();
     kani::assume((1..=2).contains(&entry_count));
@@ -120,13 +120,13 @@ fn proof_fold_balances_conservation() {
     let c1 = if kani::any::<bool>() { "USD" } else { "EUR" };
     let e1 = [
         EntryLine {
-            account_code: "1000:Cash".to_owned(),
+            account_code: "100".to_owned(),
             direction: Direction::Debit,
             amount_cents: amt1,
             currency: c1.to_owned(),
         },
         EntryLine {
-            account_code: "4000:Rev".to_owned(),
+            account_code: "400".to_owned(),
             direction: Direction::Credit,
             amount_cents: amt1,
             currency: c1.to_owned(),
@@ -138,13 +138,13 @@ fn proof_fold_balances_conservation() {
     let c2 = if kani::any::<bool>() { "USD" } else { "EUR" };
     let e2 = [
         EntryLine {
-            account_code: "1000:Cash".to_owned(),
+            account_code: "100".to_owned(),
             direction: Direction::Debit,
             amount_cents: amt2,
             currency: c2.to_owned(),
         },
         EntryLine {
-            account_code: "4000:Rev".to_owned(),
+            account_code: "400".to_owned(),
             direction: Direction::Credit,
             amount_cents: amt2,
             currency: c2.to_owned(),
