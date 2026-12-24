@@ -162,14 +162,20 @@ pub fn validate_lines_vec(
             Direction::Debit => {
                 entry.1 = entry.1.checked_add(line.amount_cents).ok_or_else(|| {
                     DomainError::IntegerOverflow {
+                        #[cfg(not(kani))]
                         currency: line.currency.clone(),
+                        #[cfg(kani)]
+                        currency: String::new(),
                     }
                 })?;
             }
             Direction::Credit => {
                 entry.2 = entry.2.checked_add(line.amount_cents).ok_or_else(|| {
                     DomainError::IntegerOverflow {
+                        #[cfg(not(kani))]
                         currency: line.currency.clone(),
+                        #[cfg(kani)]
+                        currency: String::new(),
                     }
                 })?;
             }
@@ -241,7 +247,10 @@ pub fn fold_balances_vec<'a>(
                 Direction::Debit => {
                     pair.2 = pair.2.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
+                            #[cfg(not(kani))]
                             currency: line.currency.clone(),
+                            #[cfg(kani)]
+                            currency: String::new(),
                         }
                     })?;
                     let mut cur_pos = None;
@@ -263,14 +272,20 @@ pub fn fold_balances_vec<'a>(
                     };
                     *cur_total = cur_total.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
+                            #[cfg(not(kani))]
                             currency: line.currency.clone(),
+                            #[cfg(kani)]
+                            currency: String::new(),
                         }
                     })?;
                 }
                 Direction::Credit => {
                     pair.3 = pair.3.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
+                            #[cfg(not(kani))]
                             currency: line.currency.clone(),
+                            #[cfg(kani)]
+                            currency: String::new(),
                         }
                     })?;
                     let mut cur_pos = None;
@@ -292,7 +307,10 @@ pub fn fold_balances_vec<'a>(
                     };
                     *cur_total = cur_total.checked_add(line.amount_cents).ok_or_else(|| {
                         DomainError::IntegerOverflow {
+                            #[cfg(not(kani))]
                             currency: line.currency.clone(),
+                            #[cfg(kani)]
+                            currency: String::new(),
                         }
                     })?;
                 }
@@ -306,7 +324,10 @@ pub fn fold_balances_vec<'a>(
             debit_cents
                 .checked_sub(credit_cents)
                 .ok_or_else(|| DomainError::IntegerOverflow {
+                    #[cfg(not(kani))]
                     currency: currency.clone(),
+                    #[cfg(kani)]
+                    currency: String::new(),
                 })?;
         balances.push(AccountBalance {
             account_code,

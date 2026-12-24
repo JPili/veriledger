@@ -111,6 +111,23 @@ pub fn compute_entry_hash(
         timestamp_utc.as_bytes(),
         |chunk| {
             let mut j = 0;
+            while j + 8 <= chunk.len() {
+                let w = u64::from_le_bytes([
+                    chunk[j],
+                    chunk[j + 1],
+                    chunk[j + 2],
+                    chunk[j + 3],
+                    chunk[j + 4],
+                    chunk[j + 5],
+                    chunk[j + 6],
+                    chunk[j + 7],
+                ]);
+                s0 = (s0 ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                s1 = s1.rotate_left(13) ^ s0;
+                s2 = (s2 ^ w.rotate_left(17)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                s3 = s3.rotate_left(29) ^ s2;
+                j += 8;
+            }
             while j < chunk.len() {
                 let b = chunk[j] as u64;
                 s0 = (s0 ^ b).wrapping_mul(0x9e37_79b9_7f4a_7c15);

@@ -58,22 +58,38 @@ fn proof_validate_lines_conservation_and_overflow() {
     }
 
     if let Ok(totals) = validate_lines_vec(&lines) {
-        let mut usd_d: i128 = 0;
-        let mut usd_c: i128 = 0;
-        let mut eur_d: i128 = 0;
-        let mut eur_c: i128 = 0;
+        let mut usd_d: i64 = 0;
+        let mut usd_c: i64 = 0;
+        let mut eur_d: i64 = 0;
+        let mut eur_c: i64 = 0;
 
         for line in &lines {
             assert!(line.amount_cents > 0);
             if str_bytes_eq(&line.currency, "USD") {
                 match line.direction {
-                    Direction::Debit => usd_d += line.amount_cents as i128,
-                    Direction::Credit => usd_c += line.amount_cents as i128,
+                    Direction::Debit => {
+                        usd_d = usd_d
+                            .checked_add(line.amount_cents)
+                            .expect("validated sum fits i64");
+                    }
+                    Direction::Credit => {
+                        usd_c = usd_c
+                            .checked_add(line.amount_cents)
+                            .expect("validated sum fits i64");
+                    }
                 }
             } else if str_bytes_eq(&line.currency, "EUR") {
                 match line.direction {
-                    Direction::Debit => eur_d += line.amount_cents as i128,
-                    Direction::Credit => eur_c += line.amount_cents as i128,
+                    Direction::Debit => {
+                        eur_d = eur_d
+                            .checked_add(line.amount_cents)
+                            .expect("validated sum fits i64");
+                    }
+                    Direction::Credit => {
+                        eur_c = eur_c
+                            .checked_add(line.amount_cents)
+                            .expect("validated sum fits i64");
+                    }
                 }
             } else {
                 unreachable!();
@@ -95,8 +111,8 @@ fn proof_validate_lines_conservation_and_overflow() {
         if let Some(usd) = usd_total {
             assert!(usd.debit_cents > 0);
             assert_eq!(usd.debit_cents, usd.credit_cents);
-            assert_eq!(usd.debit_cents as i128, usd_d);
-            assert_eq!(usd.credit_cents as i128, usd_c);
+            assert_eq!(usd.debit_cents, usd_d);
+            assert_eq!(usd.credit_cents, usd_c);
         } else {
             assert_eq!(usd_d, 0);
             assert_eq!(usd_c, 0);
@@ -105,8 +121,8 @@ fn proof_validate_lines_conservation_and_overflow() {
         if let Some(eur) = eur_total {
             assert!(eur.debit_cents > 0);
             assert_eq!(eur.debit_cents, eur.credit_cents);
-            assert_eq!(eur.debit_cents as i128, eur_d);
-            assert_eq!(eur.credit_cents as i128, eur_c);
+            assert_eq!(eur.debit_cents, eur_d);
+            assert_eq!(eur.credit_cents, eur_c);
         } else {
             assert_eq!(eur_d, 0);
             assert_eq!(eur_c, 0);
@@ -156,42 +172,47 @@ fn proof_fold_balances_conservation() {
     let (balances, total_debits, total_credits) = fold_balances_vec(entries.iter().copied())
         .expect("bounded balanced entries must not overflow");
 
-    for cur in ["USD", "EUR"] {
-        let mut deb = 0i64;
-        let mut i = 0;
-        while i < total_debits.len() {
-            if str_bytes_eq(&total_debits[i].0, cur) {
-                deb = total_debits[i].1;
-                break;
-            }
-            i += 1;
+    let mut usd_deb = 0i64;
+    let mut eur_deb = 0i64;
+    let mut i = 0;
+    while i < total_debits.len() {
+        if str_bytes_eq(&total_debits[i].0, "USD") {
+            usd_deb = total_debits[i].1;
+        } else if str_bytes_eq(&total_debits[i].0, "EUR") {
+            eur_deb = total_debits[i].1;
         }
-        let mut cred = 0i64;
-        let mut i = 0;
-        while i < total_credits.len() {
-            if str_bytes_eq(&total_credits[i].0, cur) {
-                cred = total_credits[i].1;
-                break;
-            }
-            i += 1;
-        }
-        assert_eq!(deb, cred);
-
-        let mut net_sum: i128 = 0;
-        let mut i = 0;
-        while i < balances.len() {
-            let b = &balances[i];
-            if str_bytes_eq(&b.currency, cur) {
-                assert_eq!(
-                    b.net_cents as i128,
-                    (b.debit_cents as i128) - (b.credit_cents as i128)
-                );
-                net_sum += b.net_cents as i128;
-            }
-            i += 1;
-        }
-        assert_eq!(net_sum, 0);
+        i += 1;
     }
+
+    let mut usd_cred = 0i64;
+    let mut eur_cred = 0i64;
+    let mut i = 0;
+    while i < total_credits.len() {
+        if str_bytes_eq(&total_credits[i].0, "USD") {
+            usd_cred = total_credits[i].1;
+        } else if str_bytes_eq(&total_credits[i].0, "EUR") {
+            eur_cred = total_credits[i].1;
+        }
+        i += 1;
+    }
+    assert_eq!(usd_deb, usd_cred);
+    assert_eq!(eur_deb, eur_cred);
+
+    let mut usd_net = 0i64;
+    let mut eur_net = 0i64;
+    let mut i = 0;
+    while i < balances.len() {
+        let b = &balances[i];
+        assert_eq!(b.net_cents, b.debit_cents - b.credit_cents);
+        if str_bytes_eq(&b.currency, "USD") {
+            usd_net += b.net_cents;
+        } else if str_bytes_eq(&b.currency, "EUR") {
+            eur_net += b.net_cents;
+        }
+        i += 1;
+    }
+    assert_eq!(usd_net, 0);
+    assert_eq!(eur_net, 0);
 }
 
 #[kani::proof]
