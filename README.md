@@ -9,13 +9,14 @@ Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked `i64` integ
 
 ## Distributed Engineering Suite
 
-VeriLedger operates as the cryptographic audit ledger and e-invoicing compliance tier of a three-repository distributed systems suite:
+VeriLedger operates as the cryptographic audit ledger and e-invoicing compliance tier of a four-repository distributed systems suite:
 
 | Repository | Role | Runtime & Key Interfaces | Live Console (Zero-Login) |
 | :--- | :--- | :--- | :--- |
 | [`JPili/actguard`](https://github.com/JPili/actguard) | Bounded-autonomy execution firewall, policy/idempotency gateway, and consolidated `suite-core` PID 1 supervisor | Go 1.27 · REST/gRPC · `wazero` WASI · Temporal Replayer · Sole `0 */12 * * *` Kafka heartbeat cron | [actguard-console.basespan.workers.dev](https://actguard-console.basespan.workers.dev) |
-| **[`JPili/veriledger`](https://github.com/JPili/veriledger)** | Tamper-evident SHA-256 Merkle audit ledger, checked `i64` double-entry core, Kani/WASM verifier, and multi-standard e-invoice / ISO 20022 + USDC reconciler | Rust Cargo workspace (static musl + `wasm-bindgen`) · `axum` `:8081` + `tonic` `:50051` · `*/15` Base-Sepolia USDC Cron | [veriledger-edge.basespan.workers.dev](https://veriledger-edge.basespan.workers.dev) |
-| [`JPili/actguard-infra-chaos`](https://github.com/JPili/actguard-infra-chaos) | Chaos & exogenous evaluation bench, embedded `chDB` `Q1..Q4`, Hypothesis RLVR grader, OpenTofu `U4`, and `kind` pod-kill CI | Python 3.12 FastAPI · `chDB` · Hypothesis RLVR · Kubernetes / Helm / OpenTofu | [actguard-infra-chaos-edge.basespan.workers.dev](https://actguard-infra-chaos-edge.basespan.workers.dev) |
+| **[`JPili/veriledger`](https://github.com/JPili/veriledger)** | Tamper-evident SHA-256 Merkle audit ledger, checked `i64` double-entry core, Kani/WASM verifier (`127 KB` gzipped), ClickHouse sink CI, and ISO 20022 + USDC reconciler | Rust Cargo workspace (static musl + `wasm-bindgen`) · `axum` `:8081` + `tonic` `:50051` · `*/15` Base-Sepolia USDC Cron | [veriledger-edge.basespan.workers.dev](https://veriledger-edge.basespan.workers.dev) |
+| [`JPili/actguard-infra-chaos`](https://github.com/JPili/actguard-infra-chaos) | Chaos & exogenous evaluation bench, embedded `chDB` `Q1..Q4` + signed ClickHouse local OTel analytics, Hypothesis RLVR grader, NVIDIA L4 evals, OpenTofu `U4`, and `kind` pod-kill CI | Python 3.12 FastAPI · `chDB` / ClickHouse · Hypothesis RLVR · Kubernetes / Helm / OpenTofu | [actguard-infra-chaos-edge.basespan.workers.dev](https://actguard-infra-chaos-edge.basespan.workers.dev) |
+| [`JPili/turnbench-rtc`](https://github.com/JPili/turnbench-rtc) | Real-time WebRTC loopback, `AudioWorklet` barge-in probe, bounded queue lab, LiveKit `45s` TTL gate, and signed NVIDIA L4 voice benchmarks | Next.js 15 · TypeScript 5.7 · WebRTC · LiveKit SFU · Cloudflare Workers | [turnbench-rtc.basespan.workers.dev](https://turnbench-rtc.basespan.workers.dev) |
 
 ## Architecture
 
