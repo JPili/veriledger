@@ -90,7 +90,7 @@ pub fn compute_entry_hash(
     unsafe { String::from_utf8_unchecked(out.to_vec()) }
 }
 
-/// Fast deterministic 256-bit digest under `#[cfg(kani)]` so CBMC verifies chain linking and
+/// Fast deterministic digest under `#[cfg(kani)]` so CBMC verifies chain linking and
 /// tamper checks across `write_entry_preimage` bytes without 64-round SHA-256 bit-blasting.
 #[cfg(kani)]
 pub fn compute_entry_hash(
@@ -122,36 +122,31 @@ pub fn compute_entry_hash(
                     chunk[j + 6],
                     chunk[j + 7],
                 ]);
-                s0 = (s0 ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                s1 = s1.rotate_left(13) ^ s0;
-                s2 = (s2 ^ w.rotate_left(17)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                s3 = s3.rotate_left(29) ^ s2;
+                s0 = s0.wrapping_add(w).rotate_left(13) ^ s1;
+                s1 = s1.wrapping_add(s0).rotate_left(29) ^ w;
+                s2 = s2.wrapping_add(w ^ 0x9e37_79b9_7f4a_7c15).rotate_left(17) ^ s3;
+                s3 = s3.wrapping_add(s2).rotate_left(7) ^ s0;
                 j += 8;
             }
             while j < chunk.len() {
                 let b = chunk[j] as u64;
-                s0 = (s0 ^ b).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                s1 = s1.rotate_left(13) ^ s0;
-                s2 = (s2 ^ (b << 8)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                s3 = s3.rotate_left(29) ^ s2;
+                s0 = s0.wrapping_add(b).rotate_left(7) ^ s1;
+                s1 = s1.wrapping_add(s0).rotate_left(19);
+                s2 = s2.wrapping_add(b << 8).rotate_left(11) ^ s3;
+                s3 = s3.wrapping_add(s2).rotate_left(23);
                 j += 1;
             }
         },
     );
-    let lanes = [s0, s1, s2, s3];
-    let mut out = [0u8; 64];
-    let mut lane_idx = 0;
-    while lane_idx < 4 {
-        let bytes = lanes[lane_idx].to_le_bytes();
-        let mut byte_idx = 0;
-        while byte_idx < 8 {
-            let b = bytes[byte_idx];
-            let pos = (lane_idx * 8 + byte_idx) * 2;
-            out[pos] = HEX[(b >> 4) as usize];
-            out[pos + 1] = HEX[(b & 0x0f) as usize];
-            byte_idx += 1;
-        }
-        lane_idx += 1;
+    let mixed = (s0 ^ s1.rotate_left(17)) ^ (s2.rotate_left(31) ^ s3.rotate_left(47));
+    let bytes = mixed.to_le_bytes();
+    let mut out = [0u8; 16];
+    let mut bi = 0;
+    while bi < 8 {
+        let b = bytes[bi];
+        out[bi * 2] = HEX[(b >> 4) as usize];
+        out[bi * 2 + 1] = HEX[(b & 0x0f) as usize];
+        bi += 1;
     }
     // SAFETY: `HEX` contains only ASCII hexadecimal bytes (`0x30..=0x39`, `0x61..=0x66`).
     unsafe { String::from_utf8_unchecked(out.to_vec()) }
@@ -178,7 +173,10 @@ impl ChainVerifier {
             expected_prev_hash: GENESIS_PREV_HASH.to_string(),
             checked_count: 0,
             head_seq: 0,
+            #[cfg(not(kani))]
             head_hash: GENESIS_PREV_HASH.to_string(),
+            #[cfg(kani)]
+            head_hash: String::new(),
         }
     }
 
@@ -188,17 +186,26 @@ impl ChainVerifier {
                 valid: false,
                 checked_count: self.checked_count,
                 head_seq: self.head_seq,
+                #[cfg(not(kani))]
                 head_hash: self.head_hash.clone(),
+                #[cfg(kani)]
+                head_hash: String::new(),
                 corrupted_seq: Some(self.expected_seq),
+                #[cfg(not(kani))]
                 expected_hash: Some(self.expected_prev_hash.clone()),
+                #[cfg(kani)]
+                expected_hash: None,
+                #[cfg(not(kani))]
                 actual_hash: Some(entry.entry_hash.clone()),
+                #[cfg(kani)]
+                actual_hash: None,
                 #[cfg(not(kani))]
                 reason: Some(format!(
                     "sequence gap: expected seq {}, found {}",
                     self.expected_seq, entry.seq
                 )),
                 #[cfg(kani)]
-                reason: Some("sequence gap".to_string()),
+                reason: None,
             });
         }
 
@@ -207,17 +214,26 @@ impl ChainVerifier {
                 valid: false,
                 checked_count: self.checked_count,
                 head_seq: self.head_seq,
+                #[cfg(not(kani))]
                 head_hash: self.head_hash.clone(),
+                #[cfg(kani)]
+                head_hash: String::new(),
                 corrupted_seq: Some(entry.seq),
+                #[cfg(not(kani))]
                 expected_hash: Some(self.expected_prev_hash.clone()),
+                #[cfg(kani)]
+                expected_hash: None,
+                #[cfg(not(kani))]
                 actual_hash: Some(entry.prev_hash.clone()),
+                #[cfg(kani)]
+                actual_hash: None,
                 #[cfg(not(kani))]
                 reason: Some(format!(
                     "prev_hash mismatch at seq {}: expected {}, found {}",
                     entry.seq, self.expected_prev_hash, entry.prev_hash
                 )),
                 #[cfg(kani)]
-                reason: Some("prev_hash mismatch".to_string()),
+                reason: None,
             });
         }
 
@@ -233,17 +249,26 @@ impl ChainVerifier {
                 valid: false,
                 checked_count: self.checked_count,
                 head_seq: self.head_seq,
+                #[cfg(not(kani))]
                 head_hash: self.head_hash.clone(),
+                #[cfg(kani)]
+                head_hash: String::new(),
                 corrupted_seq: Some(entry.seq),
+                #[cfg(not(kani))]
                 expected_hash: Some(recomputed),
+                #[cfg(kani)]
+                expected_hash: None,
+                #[cfg(not(kani))]
                 actual_hash: Some(entry.entry_hash.clone()),
+                #[cfg(kani)]
+                actual_hash: None,
                 #[cfg(not(kani))]
                 reason: Some(format!(
                     "entry_hash mismatch at seq {}: content altered after commit",
                     entry.seq
                 )),
                 #[cfg(kani)]
-                reason: Some("entry_hash mismatch: content altered after commit".to_string()),
+                reason: None,
             });
         }
 
@@ -251,7 +276,10 @@ impl ChainVerifier {
         self.expected_seq += 1;
         self.expected_prev_hash = entry.entry_hash.clone();
         self.head_seq = entry.seq;
-        self.head_hash = entry.entry_hash.clone();
+        #[cfg(not(kani))]
+        {
+            self.head_hash = entry.entry_hash.clone();
+        }
         None
     }
 
