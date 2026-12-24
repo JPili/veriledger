@@ -58,15 +58,24 @@ pub fn compute_entry_hash(
     timestamp_utc: &str,
 ) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut hasher = Sha256::new();
-    write_entry_preimage(
+    let digest = if let Some((buf, len)) = encode_entry_preimage_buf::<256>(
         prev_hash.as_bytes(),
         seq,
         canonical_json.as_bytes(),
         timestamp_utc.as_bytes(),
-        |chunk| hasher.update(chunk),
-    );
-    let digest = hasher.finalize();
+    ) {
+        Sha256::digest(&buf[..len])
+    } else {
+        let mut hasher = Sha256::new();
+        write_entry_preimage(
+            prev_hash.as_bytes(),
+            seq,
+            canonical_json.as_bytes(),
+            timestamp_utc.as_bytes(),
+            |chunk| hasher.update(chunk),
+        );
+        hasher.finalize()
+    };
     let mut s = String::with_capacity(64);
     for b in digest {
         s.push(HEX[(b >> 4) as usize] as char);
