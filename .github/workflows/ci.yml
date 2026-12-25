@@ -84,7 +84,7 @@ jobs:
           CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
             wasm-pack build crates/veriledger-wasm --target web --release --out-dir ../../web/public/wasm --out-name veriledger_core
           rm -f web/public/wasm/.gitignore web/public/wasm/package.json web/public/wasm/README.md
-          wasm-opt -Oz --enable-bulk-memory --enable-mutable-globals web/public/wasm/veriledger_core_bg.wasm -o web/public/wasm/veriledger_core_bg.wasm
+          wasm-opt -Oz --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int web/public/wasm/veriledger_core_bg.wasm -o web/public/wasm/veriledger_core_bg.wasm
           GZ_BYTES=$(gzip -9 -c web/public/wasm/veriledger_core_bg.wasm | wc -c)
           echo "veriledger_core_bg.wasm gzipped bytes: $GZ_BYTES"
           test "$GZ_BYTES" -lt 358400
