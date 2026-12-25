@@ -1,6 +1,6 @@
 [package]
 name = "veriledger-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "WASM bindings for VeriLedger in-browser cryptographic Merkle verification, e-invoice validation, and Base-Sepolia USDC 3-way tie-out."

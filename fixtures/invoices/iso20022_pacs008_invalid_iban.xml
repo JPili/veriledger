@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+  <FIToFICstmrCdtTrf>
+    <GrpHdr>
+      <MsgId>PACS008-SYNTH-2026-0002</MsgId>
+      <CreDtTm>2026-12-20T10:00:00Z</CreDtTm>
+      <NbOfTxs>1</NbOfTxs>
+      <CtrlSum>1000.00</CtrlSum>
+    </GrpHdr>
+    <CdtTrfTxInf>
+      <PmtId>
+        <EndToEndId>E2E-SYNTH-2026-0002</EndToEndId>
+        <UETR>9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d</UETR>
+      </PmtId>
+      <IntrBkSttlmAmt Ccy="CHF">1000.00</IntrBkSttlmAmt>
+      <Dbtr><Nm>Helvetia Sandbox AG</Nm></Dbtr>
+      <DbtrAcct><Id><IBAN>CH9300762011623852957</IBAN></Id></DbtrAcct>
+      <Cdtr><Nm>ZuriClear Treasury GmbH</Nm></Cdtr>
+      <CdtrAcct><Id><IBAN>CH0000762011623852957</IBAN></Id></CdtrAcct>
+    </CdtTrfTxInf>
+  </FIToFICstmrCdtTrf>
+</Document>

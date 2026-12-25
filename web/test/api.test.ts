@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAX_WARMUP_ATTEMPTS,
   parseJsonPreservingBigInts,
+  pollSnapshotStep,
   subscribeOriginWarmup,
   triggerWarmupRetryNow,
   verifyChain,
@@ -149,4 +151,64 @@ test("wasmVerifier maps WASM error envelopes into structured diagnostics without
   const verifyOut = parseWasmVerifyResponse(errJson);
   assert.equal(verifyOut.valid, false);
   assert.match(verifyOut.reason || "", /INVALID_INPUT/);
+});
+
+test("pollSnapshotStep terminates unbounded 202 warming_up loops at MAX_WARMUP_ATTEMPTS", async () => {
+  const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({
+        status: "warming_up",
+        ready: false,
+        retry_after_ms: 400,
+        phase: "origin_waking",
+      }),
+      { status: 202, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    let scheduledRetries = 0;
+    let exhaustedMessage = "";
+    const observedAttempts: number[] = [];
+
+    const runAttempt = async (attempt: number): Promise<void> => {
+      let nextAttemptToRun: number | null = null;
+      await pollSnapshotStep(attempt, {
+        clearTimers: () => {},
+        onWarmingUp: ({ attempt: a }) => {
+          observedAttempts.push(a);
+        },
+        scheduleRetry: (nextAttempt) => {
+          scheduledRetries += 1;
+          nextAttemptToRun = nextAttempt;
+        },
+        onExhausted: (msg) => {
+          exhaustedMessage = msg;
+        },
+        onReady: () => {
+          throw new Error("should not reach onReady");
+        },
+        onError: (err) => {
+          throw err instanceof Error ? err : new Error(String(err));
+        },
+      });
+      if (nextAttemptToRun !== null) {
+        await runAttempt(nextAttemptToRun);
+      }
+    };
+
+    await runAttempt(0);
+
+    assert.equal(MAX_WARMUP_ATTEMPTS, 15);
+    assert.equal(fetchCalls, MAX_WARMUP_ATTEMPTS);
+    assert.equal(scheduledRetries, MAX_WARMUP_ATTEMPTS - 1);
+    assert.equal(observedAttempts.length, MAX_WARMUP_ATTEMPTS - 1);
+    assert.match(exhaustedMessage, /WARMING_UP_TIMEOUT/);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

@@ -1492,3 +1492,39 @@ test("R1: enforces allowlist (404 unknown, 405 wrong method, HEAD empty body) an
     globalThis.fetch = prevFetch;
   }
 });
+
+test("Public snapshot and read endpoints degrade upstream 500 to HTTP 200 Tier-2 edge fallback", async () => {
+  resetL1CacheForTests();
+  const prevFetch = globalThis.fetch;
+
+  globalThis.fetch = (async () =>
+    new Response("internal server error", {
+      status: 500,
+      headers: { "Content-Type": "text/plain" },
+    })) as typeof fetch;
+
+  try {
+    const { env } = makeEnv();
+
+    const snapResp = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/api/snapshot"),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(snapResp.status, 200);
+    assert.equal(snapResp.headers.get("X-Demo-Runtime"), "edge-fallback");
+    assert.equal(snapResp.headers.get("X-Fallback-Reason"), "origin-unreachable");
+    assert.equal(snapResp.headers.get("X-Edge-Cache"), "FALLBACK");
+
+    const verifyResp = await worker.fetch(
+      new Request("https://veriledger-edge.basespan.workers.dev/api/v1/verify"),
+      env,
+      makeCtx().ctx,
+    );
+    assert.equal(verifyResp.status, 200);
+    assert.equal(verifyResp.headers.get("X-Demo-Runtime"), "edge-fallback");
+    assert.equal(verifyResp.headers.get("X-Fallback-Reason"), "origin-unreachable");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

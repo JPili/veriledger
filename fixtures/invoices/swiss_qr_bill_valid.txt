@@ -1,0 +1,31 @@
+SPC
+0200
+1
+CH4431999123000889012
+S
+ZuriClear Sandbox GmbH
+Bahnhofstrasse
+42
+8001
+Zurich
+CH
+
+
+
+
+
+
+
+1000.00
+CHF
+S
+Helvetia AG
+Seefeldstrasse
+10
+8008
+Zurich
+CH
+QRR
+210000000003139471430009017
+Invoice 2026-01
+EPD

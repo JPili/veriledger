@@ -18,6 +18,7 @@ import type {
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE || "").replace(/\/+$/, "");
 const MAX_WARMUP_RETRIES = 20;
+export const MAX_WARMUP_ATTEMPTS = 15;
 const DEFAULT_WARMUP_RETRY_MS = 3000;
 
 export interface OriginWarmupState {
@@ -355,6 +356,51 @@ export async function fetchSnapshot(): Promise<SnapshotResult> {
     payload: res.data as SnapshotReadyResponse,
     traceId: res.traceId,
   };
+}
+
+export interface SnapshotPollCallbacks {
+  onReady: (snap: SnapshotReadyResponse) => void | Promise<void>;
+  onWarmingUp: (info: {
+    phase: string;
+    waitMs: number;
+    attempt: number;
+  }) => void;
+  onExhausted: (message: string) => void;
+  onError: (err: unknown) => void;
+  scheduleRetry: (nextAttempt: number, waitMs: number) => void;
+  clearTimers: () => void;
+}
+
+export async function pollSnapshotStep(
+  attempt: number,
+  callbacks: SnapshotPollCallbacks,
+  maxAttempts = MAX_WARMUP_ATTEMPTS
+): Promise<"ready" | "warming_up" | "exhausted" | "error"> {
+  callbacks.clearTimers();
+  try {
+    const res = await fetchSnapshot();
+    if (res.kind === "warming_up") {
+      if (attempt + 1 >= maxAttempts) {
+        callbacks.onExhausted(
+          `WARMING_UP_TIMEOUT: Origin remained warming_up after ${maxAttempts} attempts. Click Retry Snapshot to try again or use local WASM verification.`
+        );
+        return "exhausted";
+      }
+      const waitMs = Math.max(
+        400,
+        res.payload.retry_after_ms || DEFAULT_WARMUP_RETRY_MS
+      );
+      const phase = res.payload.phase || "rehydrating";
+      callbacks.onWarmingUp({ phase, waitMs, attempt });
+      callbacks.scheduleRetry(attempt + 1, waitMs);
+      return "warming_up";
+    }
+    await callbacks.onReady(res.payload);
+    return "ready";
+  } catch (err) {
+    callbacks.onError(err);
+    return "error";
+  }
 }
 
 export async function fetchEntries(

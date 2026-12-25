@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "veriledger"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Tamper-evident SHA-256 hash-chained Merkle audit ledger with checked i64 double-entry accounting, Peppol/EU ViDA/JP-PINT/EHF/ISO 20022/Swiss QR-bill validation, and pure-HTTP dual OpenTelemetry."

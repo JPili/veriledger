@@ -939,6 +939,18 @@ async function refreshSnapshotFromNeonOrOrigin(
     };
   }
 
+  if (upstream.status >= 500) {
+    await upstream.body?.cancel();
+    return {
+      response: fallbackJsonResponse(
+        buildFallbackSnapshotPayload(),
+        traceId,
+        "origin-unreachable",
+        { "X-Edge-Cache": "FALLBACK", "X-Snapshot-Source": "edge-fallback" },
+      ),
+    };
+  }
+
   const responseHeaders = sanitizeResponseHeaders(upstream.headers, traceId);
   responseHeaders.set("X-Edge-Cache", "MISS");
   responseHeaders.set("X-Snapshot-Source", "origin");
@@ -1426,6 +1438,11 @@ async function handleApiProxy(
       traceId,
       upstream.status === 202 ? "rehydrating" : "upstream_booting",
     );
+  }
+
+  if (!isWriteMethod && upstream.status >= 500) {
+    await upstream.body?.cancel();
+    return buildFallbackApiResponse(url.pathname, traceId, "origin-unreachable");
   }
 
   if (isWriteMethod && upstream.status >= 200 && upstream.status < 300) {

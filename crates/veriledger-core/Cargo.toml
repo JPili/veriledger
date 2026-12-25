@@ -1,9 +1,13 @@
 [package]
 name = "veriledger-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Pure domain, accounting, SHA-256 Merkle chain, e-invoice/ISO 20022/Swiss QR-bill validation, and USDC ERC-20 tie-out core for VeriLedger."
+
+[[bin]]
+name = "veriledger-validate"
+path = "src/bin/veriledger_validate.rs"
 
 [dependencies]
 alloy-primitives = { version = "1.8", default-features = false }

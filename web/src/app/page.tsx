@@ -11,8 +11,9 @@ import {
 } from "lucide-react";
 import {
   ApiClientError,
+  MAX_WARMUP_ATTEMPTS,
   appendEntry,
-  fetchSnapshot,
+  pollSnapshotStep,
   resetTamper,
   simulateTamper,
   subscribeDemoRuntime,
@@ -134,57 +135,64 @@ export default function VeriLedgerExplorerPage() {
 
   const hydrateSnapshot = useCallback(
     async (attempt = 0) => {
-      clearTimers();
-      try {
-        const res = await fetchSnapshot();
-        if (res.kind === "warming_up") {
-          const waitMs = Math.max(400, res.payload.retry_after_ms || 3000);
-          setReadiness("warming_up");
-          setWarmingPhase(res.payload.phase || "rehydrating");
-          setInitialWarmingMs(waitMs);
-          setCountdownMs(waitMs);
-          setRetryAttempt(attempt);
+      await pollSnapshotStep(
+        attempt,
+        {
+          clearTimers,
+          onWarmingUp: ({ phase, waitMs, attempt: currentAttempt }) => {
+            setReadiness("warming_up");
+            setWarmingPhase(phase);
+            setInitialWarmingMs(waitMs);
+            setCountdownMs(waitMs);
+            setRetryAttempt(currentAttempt);
 
-          tickTimerRef.current = setInterval(() => {
-            setCountdownMs((prev) => Math.max(0, prev - 100));
-          }, 100);
+            tickTimerRef.current = setInterval(() => {
+              setCountdownMs((prev) => Math.max(0, prev - 100));
+            }, 100);
+          },
+          scheduleRetry: (nextAttempt, waitMs) => {
+            retryTimerRef.current = setTimeout(() => {
+              void hydrateSnapshot(nextAttempt);
+            }, waitMs);
+          },
+          onExhausted: (message) => {
+            setReadiness("error");
+            setActionError(message);
+          },
+          onReady: async (snap) => {
+            setReadiness("ready");
+            setActionError(null);
+            setHeadSeq(snap.head_seq);
+            setHeadHash(snap.head_hash);
+            setChainValid(snap.chain_valid);
+            setTamperActive(snap.tamper_active);
+            setEntries(snap.entries || []);
+            setBalances(snap.balances || []);
+            setRecentTraces(snap.recent_traces || []);
+            setFixtures(snap.fixtures || []);
 
-          retryTimerRef.current = setTimeout(() => {
-            void hydrateSnapshot(attempt + 1);
-          }, waitMs);
-          return;
-        }
-
-        const snap = res.payload;
-        setReadiness("ready");
-        setActionError(null);
-        setHeadSeq(snap.head_seq);
-        setHeadHash(snap.head_hash);
-        setChainValid(snap.chain_valid);
-        setTamperActive(snap.tamper_active);
-        setEntries(snap.entries || []);
-        setBalances(snap.balances || []);
-        setRecentTraces(snap.recent_traces || []);
-        setFixtures(snap.fixtures || []);
-
-        if (!snap.chain_valid || snap.tamper_active) {
-          try {
-            const v = await verifyChain();
-            setVerifyResult(v);
-          } catch {
-            // Keep snapshot tamper state if verify call races.
-          }
-        }
-      } catch (err) {
-        setReadiness("error");
-        setActionError(
-          err instanceof ApiClientError
-            ? `${err.code}: ${err.message}`
-            : err instanceof Error
-              ? err.message
-              : "Unable to reach VeriLedger API"
-        );
-      }
+            if (!snap.chain_valid || snap.tamper_active) {
+              try {
+                const v = await verifyChain();
+                setVerifyResult(v);
+              } catch {
+                // Keep snapshot tamper state if verify call races.
+              }
+            }
+          },
+          onError: (err) => {
+            setReadiness("error");
+            setActionError(
+              err instanceof ApiClientError
+                ? `${err.code}: ${err.message}`
+                : err instanceof Error
+                  ? err.message
+                  : "Unable to reach VeriLedger API"
+            );
+          },
+        },
+        MAX_WARMUP_ATTEMPTS
+      );
     },
     [clearTimers]
   );
@@ -371,13 +379,25 @@ export default function VeriLedgerExplorerPage() {
             data-testid="global-error-banner"
           >
             <span>{actionError}</span>
-            <button
-              type="button"
-              className="btn btn-compact"
-              onClick={() => setActionError(null)}
-            >
-              Dismiss
-            </button>
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              {readiness === "error" && (
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  data-testid="btn-retry-snapshot"
+                  onClick={() => void hydrateSnapshot(0)}
+                >
+                  Retry Snapshot
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => setActionError(null)}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 

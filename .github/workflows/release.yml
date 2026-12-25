@@ -1,0 +1,226 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.2.0)"
+        required: false
+        default: "v0.2.0"
+      publish_release:
+        description: "Create/update GitHub Release on workflow_dispatch"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build-linux-x86_64:
+    name: Static musl (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust toolchain (x86_64-unknown-linux-musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-x86_64-musl
+
+      - name: Build static veriledger & veriledger-validate
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-musl --bin veriledger
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p veriledger-core --bin veriledger-validate
+          strip target/x86_64-unknown-linux-musl/release/veriledger
+          strip target/x86_64-unknown-linux-musl/release/veriledger-validate
+
+      - name: Smoke-test static veriledger-validate binary
+        run: |
+          BIN=target/x86_64-unknown-linux-musl/release/veriledger-validate
+          "$BIN" --version
+          "$BIN" --format json fixtures/invoices/peppol_bis3_valid.xml
+          "$BIN" --format json fixtures/invoices/iso20022_pacs008_valid.xml
+          "$BIN" --format json fixtures/invoices/swiss_qr_bill_valid.txt
+
+      - name: Package x86_64 musl tarballs
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          mkdir -p dist/x86_64
+          cp target/x86_64-unknown-linux-musl/release/veriledger dist/x86_64/veriledger
+          cp target/x86_64-unknown-linux-musl/release/veriledger-validate dist/x86_64/veriledger-validate
+          cp LICENSE README.md dist/x86_64/
+          tar -C dist/x86_64 -czf "veriledger-${TAG}-x86_64-unknown-linux-musl.tar.gz" veriledger LICENSE README.md
+          tar -C dist/x86_64 -czf "veriledger-validate-${TAG}-x86_64-unknown-linux-musl.tar.gz" veriledger-validate LICENSE README.md
+
+      - name: Upload x86_64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: |
+            veriledger-*-x86_64-unknown-linux-musl.tar.gz
+            veriledger-validate-*-x86_64-unknown-linux-musl.tar.gz
+          if-no-files-found: error
+
+  build-linux-aarch64:
+    name: Static musl (aarch64-unknown-linux-musl)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust toolchain (aarch64-unknown-linux-musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-aarch64-musl
+
+      - name: Build static veriledger & veriledger-validate
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --locked --target aarch64-unknown-linux-musl --bin veriledger
+          cargo build --release --locked --target aarch64-unknown-linux-musl -p veriledger-core --bin veriledger-validate
+          strip target/aarch64-unknown-linux-musl/release/veriledger
+          strip target/aarch64-unknown-linux-musl/release/veriledger-validate
+
+      - name: Smoke-test static aarch64 veriledger-validate binary
+        run: |
+          BIN=target/aarch64-unknown-linux-musl/release/veriledger-validate
+          "$BIN" --version
+          "$BIN" --format json fixtures/invoices/peppol_bis3_valid.xml
+          "$BIN" --format json fixtures/invoices/swiss_qr_bill_valid.txt
+
+      - name: Package aarch64 musl tarballs
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          mkdir -p dist/aarch64
+          cp target/aarch64-unknown-linux-musl/release/veriledger dist/aarch64/veriledger
+          cp target/aarch64-unknown-linux-musl/release/veriledger-validate dist/aarch64/veriledger-validate
+          cp LICENSE README.md dist/aarch64/
+          tar -C dist/aarch64 -czf "veriledger-${TAG}-aarch64-unknown-linux-musl.tar.gz" veriledger LICENSE README.md
+          tar -C dist/aarch64 -czf "veriledger-validate-${TAG}-aarch64-unknown-linux-musl.tar.gz" veriledger-validate LICENSE README.md
+
+      - name: Upload aarch64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-aarch64
+          path: |
+            veriledger-*-aarch64-unknown-linux-musl.tar.gz
+            veriledger-validate-*-aarch64-unknown-linux-musl.tar.gz
+          if-no-files-found: error
+
+  build-wasm:
+    name: Browser WASM Verifier (< 350 KB gzipped)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-wasm
+
+      - name: Build and optimize veriledger_core_bg.wasm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
+            wasm-pack build crates/veriledger-wasm --target web --release --out-dir ../../dist/wasm --out-name veriledger_core
+          rm -f dist/wasm/.gitignore dist/wasm/package.json dist/wasm/README.md
+          wasm-opt -Oz dist/wasm/veriledger_core_bg.wasm -o dist/wasm/veriledger_core_bg.wasm
+          GZ_BYTES=$(gzip -9 -c dist/wasm/veriledger_core_bg.wasm | wc -c)
+          echo "veriledger_core_bg.wasm gzipped bytes: $GZ_BYTES"
+          test "$GZ_BYTES" -lt 358400
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          cp dist/wasm/veriledger_core_bg.wasm veriledger_core_bg.wasm
+          tar -C dist/wasm -czf "veriledger-wasm-${TAG}.tar.gz" .
+
+      - name: Upload WASM release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-wasm
+          path: |
+            veriledger_core_bg.wasm
+            veriledger-wasm-*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Compute sha256sums.txt & Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [build-linux-x86_64, build-linux-aarch64, build-wasm]
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify sha256sums.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > sha256sums.txt
+          sha256sum -c sha256sums.txt
+          cat sha256sums.txt
+
+      - name: Upload checksummed release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriledger-release-bundle
+          path: release-assets/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+          name: VeriLedger ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*
